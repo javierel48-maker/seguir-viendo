@@ -292,7 +292,7 @@ class MainActivity : Activity() {
 
     private fun render(focusId: String? = null) {
         val es = Sync.entries
-        val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left }
+        val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left + it.item.year }
         if (nsig == sig && covers.isNotEmpty()) return   // nada cambió: no se rearma (evita el pestañeo)
         sig = nsig
         shelf.removeAllViews(); covers.clear(); ledges.clear(); selIdx = -1
@@ -369,6 +369,15 @@ class MainActivity : Activity() {
         val strip = FrameLayout(this).apply { setBackgroundColor(0xFF06101F.toInt()) }
         Sync.badgeText(e)?.let { bt ->
             strip.addView(LcdView(this, bt, stripU(w)), FrameLayout.LayoutParams(WC, WC, Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(3) })
+        }
+        run {   // etiqueta de año escrita a mano, a la izquierda del reloj (siempre del mismo tamaño)
+            val sw = (0.318f * w).toInt(); val sh = stripH(w) - (0.04f * w).toInt()
+            val bm = Sticker.bitmap(x.year, sw * 2, sh * 2)
+            if (bm != null) {
+                val m = Sticker.margin(sh * 2) / 2f
+                strip.addView(ImageView(this).apply { setImageBitmap(bm); scaleType = ImageView.ScaleType.FIT_XY },
+                    FrameLayout.LayoutParams(sw + (2 * m).toInt(), sh + (2 * m).toInt(), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = (0.034f * w - m).toInt() })
+            }
         }
         box.addView(strip, LinearLayout.LayoutParams(MP, stripH(w)))   // sin hueco entre la carátula y la franja (el marco celeste no se corta)
         box.setOnFocusChangeListener { v, f ->

@@ -39,6 +39,8 @@ object AdBlock {
         "dtscout.com", "dtscdn.com", "ero-advertising.com", "creative-serving.com", "syndication.exdynsrv.com", "kerg.net",
         "wpadmngr.com", "wpushorg.com", "ofcdn.com", "bestcontentweb.top", "betterstat.com", "cdn4ads.com", "clksite.com",
         "go.oclasrv.com", "oclasrv.com", "ad-delivery.net", "ad.doubleclick.net", "popunder.net", "pop-under.com",
+        "aarems.org", "aqml.org", "bancadeltempoidea.org", "directyp.org", "show-creative1.com", "show-sb.com",
+        "storageimagedisplay.com", "cloudpiko.com", "apptracer.ru", "cloudflareinsights.com",
         "trackingclick.net", "clickfuse.com", "linkbucks.com", "adf.ly", "shorte.st", "bc.vc", "ouo.io"
     )
 
@@ -70,34 +72,58 @@ object AdBlock {
     const val FS_JS = "(function(){if(window.__svfs)return;window.__svfs=1;document.addEventListener('play',function(e){" +
         "try{var v=e.target;if(v&&v.requestFullscreen&&!document.fullscreenElement){v.requestFullscreen().catch(function(){});}}catch(x){}},true);})();"
 
-    // Oculta las capas que quedan fijas sobre la página (carteles de publicidad), menos las que contienen un video.
+    // Oculta las capas que quedan fijas (o flotando con z-index alto) sobre la página: carteles de publicidad.
+    // Busca en todo el documento (también fuera del body), mira los hijos y el shadow DOM de contenedores sin tamaño,
+    // y no toca nada que tenga adentro un video o el reproductor (ok.ru).
     val CLEAN_OVERLAYS_JS = """
-(function(){var n=0,W=innerWidth,H=innerHeight;
-document.querySelectorAll('body *').forEach(function(e){try{
-var cs=getComputedStyle(e);
-if(cs.position!=='fixed'||cs.display==='none'||cs.visibility==='hidden')return;
-if(e.hasAttribute('data-svmax')||e.id==='__svmaxbg'||e.tagName==='VIDEO'||e.querySelector('video'))return;
-var r=e.getBoundingClientRect();
-if(r.width*r.height<W*H*0.02)return;
+(function(){var n=0,W=innerWidth,H=innerHeight,A=W*H;
+function keep(e){return e.tagName==='VIDEO'||e.hasAttribute('data-svmax')||e.hasAttribute('data-svsv')||!!e.querySelector('video,[data-svmax],iframe[src*="ok.ru"],iframe[src*="okcdn"]')||(e.tagName==='IFRAME'&&/ok\.ru|okcdn/i.test(e.src||''));}
+function area(e){var r=e.getBoundingClientRect();var a=r.width*r.height;var k=e.children;for(var i=0;i<k.length;i++){var q=k[i].getBoundingClientRect();a=Math.max(a,q.width*q.height);}
+if(e.shadowRoot){e.shadowRoot.querySelectorAll('*').forEach(function(s){var q=s.getBoundingClientRect();a=Math.max(a,q.width*q.height);});}return a;}
+document.documentElement.querySelectorAll('*').forEach(function(e){try{
+var t=e.tagName;if(t==='HTML'||t==='BODY'||t==='HEAD'||t==='SCRIPT'||t==='STYLE'||t==='LINK'||t==='META')return;
+var cs=getComputedStyle(e);if(cs.display==='none'||cs.visibility==='hidden')return;
+var fx=cs.position==='fixed',ab=cs.position==='absolute'&&(parseInt(cs.zIndex)||0)>=1000;
+if(!fx&&!ab)return;if(keep(e))return;
+if(area(e)<A*(fx?0.02:0.2))return;
 e.style.setProperty('display','none','important');n++;}catch(x){}});
 return n;})()
 """
 
-    // Estira el video o reproductor más grande para que ocupe toda la pantalla; si ya está estirado, lo devuelve a su lugar.
+    // Vigila la página: lo que se agrega DESPUÉS de cargar y queda flotando grande encima (cartel de publicidad) se esconde solo.
+    const val OBS_JS = "(function(){if(window.__svobs)return;window.__svobs=1;var q=[],t=null;" +
+        "function keep(e){return e.tagName==='VIDEO'||e.hasAttribute('data-svmax')||e.hasAttribute('data-svsv')||!!e.querySelector('video,[data-svmax],iframe[src*=\"ok.ru\"],iframe[src*=\"okcdn\"]')||(e.tagName==='IFRAME'&&/ok\\.ru|okcdn/i.test(e.src||''));}" +
+        "function chk(){t=null;var W=innerWidth,H=innerHeight;q.forEach(function(e){try{if(!e.isConnected)return;var cs=getComputedStyle(e);if(cs.display==='none')return;" +
+        "var fx=cs.position==='fixed',ab=cs.position==='absolute'&&(parseInt(cs.zIndex)||0)>=1000;if(!fx&&!ab)return;if(keep(e))return;" +
+        "var r=e.getBoundingClientRect();if(r.width*r.height<W*H*0.1)return;e.style.setProperty('display','none','important');}catch(x){}});q=[];}" +
+        "new MutationObserver(function(ms){ms.forEach(function(m){m.addedNodes.forEach(function(n){if(n.nodeType===1)q.push(n);});});if(!t)t=setTimeout(chk,300);})" +
+        ".observe(document.documentElement,{childList:true,subtree:true});})();"
+
+    // Estira el video o reproductor (el iframe de ok.ru, etc.) a toda la pantalla; si ya está estirado, lo devuelve a su lugar.
+    // Además neutraliza transform/overflow/filter/contain de todos sus contenedores (si no, el iframe queda recortado = pantalla negra)
+    // y esconde los otros carteles fijos para que no tapen.
     val MAX_JS = """
 (function(){
-var P=document.querySelector('[data-svmax]');
-if(P){P.style.cssText=P.getAttribute('data-svmax');P.removeAttribute('data-svmax');
-var b=document.getElementById('__svmaxbg');if(b)b.remove();
+var S=document.querySelectorAll('[data-svsv]');
+if(S.length){S.forEach(function(x){var v=x.getAttribute('data-svsv');if(v==='~')x.removeAttribute('style');else x.setAttribute('style',v);x.removeAttribute('data-svsv');});
+document.querySelectorAll('[data-svmax]').forEach(function(x){x.removeAttribute('data-svmax');});
+document.querySelectorAll('[data-svhide]').forEach(function(x){x.style.removeProperty('display');x.removeAttribute('data-svhide');});
 document.documentElement.style.overflow=window.__svov||'';return 'off';}
-var c=[].slice.call(document.querySelectorAll('video,iframe')).map(function(e){var r=e.getBoundingClientRect();return {e:e,a:r.width*r.height};})
-.filter(function(o){return o.a>20000;}).sort(function(x,y){return y.a-x.a;});
+var c=[].slice.call(document.querySelectorAll('video,iframe')).map(function(e){var r=e.getBoundingClientRect();var s=(e.src||e.getAttribute('src')||'');
+var p=(e.tagName==='VIDEO'||/ok\.ru|okcdn|embed|player|video|stream|vid/i.test(s))?1:0;return {e:e,a:r.width*r.height,p:p};})
+.filter(function(o){return o.a>20000;}).sort(function(x,y){return y.p-x.p||y.a-x.a;});
 if(!c.length)return 'none';
-var e=c[0].e;e.setAttribute('data-svmax',e.style.cssText||' ');
-var bg=document.createElement('div');bg.id='__svmaxbg';
-bg.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;background:#000;z-index:2147483646';
-document.body.appendChild(bg);
-e.style.cssText='position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;z-index:2147483647!important;background:#000!important;border:0!important;margin:0!important;transform:none!important';
+var e=c[0].e;
+function sv(x){if(!x.hasAttribute('data-svsv'))x.setAttribute('data-svsv',x.getAttribute('style')||'~');}
+sv(e);e.setAttribute('data-svmax','1');
+for(var a=e.parentElement;a;a=a.parentElement){sv(a);var st=a.style;
+['transform','filter','backdrop-filter','contain','clip-path','perspective','mask','mix-blend-mode'].forEach(function(k){st.setProperty(k,'none','important');});
+st.setProperty('overflow','visible','important');st.setProperty('opacity','1','important');
+if(a!==document.documentElement&&getComputedStyle(a).position!=='static')st.setProperty('z-index','2147483647','important');}
+document.querySelectorAll('*').forEach(function(x){try{var t=x.tagName;if(t==='HTML'||t==='BODY'||t==='HEAD'||t==='SCRIPT'||t==='STYLE'||x===e||x.contains(e)||e.contains(x))return;
+var cs=getComputedStyle(x);if(cs.display==='none')return;var fx=cs.position==='fixed',ab=cs.position==='absolute'&&(parseInt(cs.zIndex)||0)>=1000;if(!fx&&!ab)return;
+x.setAttribute('data-svhide','1');x.style.setProperty('display','none','important');}catch(q){}});
+e.style.cssText='position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;z-index:2147483647!important;background:#000!important;border:0!important;margin:0!important;padding:0!important;transform:none!important;display:block!important;visibility:visible!important;opacity:1!important';
 window.__svov=document.documentElement.style.overflow;document.documentElement.style.overflow='hidden';
 return 'on';})()
 """

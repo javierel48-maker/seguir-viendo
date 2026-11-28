@@ -175,7 +175,7 @@ class WebActivity : Activity() {
                 if (maxed) { maxed = false; bar.visibility = View.VISIBLE }
             }
 
-            override fun onPageFinished(v: WebView, url: String?) { v.evaluateJavascript(AdBlock.CLEAN_JS, null); v.evaluateJavascript(AdBlock.FS_JS, null) }
+            override fun onPageFinished(v: WebView, url: String?) { v.evaluateJavascript(AdBlock.CLEAN_JS, null); v.evaluateJavascript(AdBlock.FS_JS, null); v.evaluateJavascript(AdBlock.OBS_JS, null) }
         }
 
         web.webChromeClient = object : WebChromeClient() {
@@ -275,6 +275,9 @@ class WebActivity : Activity() {
             up.recycle()
         }, 60)
     }
+
+    // Al salir con Home (o cambiar de app) el navegador se cierra: al volver se ve la estantería, no la página.
+    override fun onUserLeaveHint() { finish() }
 
     private fun toggleMax() {
         web.evaluateJavascript(AdBlock.MAX_JS) { r ->
