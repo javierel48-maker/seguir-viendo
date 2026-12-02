@@ -22,7 +22,7 @@ object Sticker {
         '4' to listOf(listOf(0.7f to 0.02f, 0.1f to 0.66f, 0.94f to 0.66f), listOf(0.66f to 0.28f, 0.66f to 0.99f)),
         '5' to listOf(listOf(0.86f to 0.04f, 0.2f to 0.04f, 0.14f to 0.48f, 0.55f to 0.4f, 0.86f to 0.62f, 0.7f to 0.94f, 0.1f to 0.9f)),
         '6' to listOf(listOf(0.76f to 0.05f, 0.35f to 0.3f, 0.14f to 0.66f, 0.3f to 0.96f, 0.7f to 0.93f, 0.84f to 0.66f, 0.5f to 0.5f, 0.2f to 0.62f)),
-        '7' to listOf(listOf(0.08f to 0.06f, 0.9f to 0.05f, 0.4f to 0.99f)),
+        '7' to listOf(listOf(0.08f to 0.06f, 0.9f to 0.05f, 0.4f to 0.99f), listOf(0.2f to 0.57f, 0.86f to 0.55f)),   // 7 con rayita cruzada
         '8' to listOf(listOf(0.5f to 0.48f, 0.15f to 0.28f, 0.35f to 0.04f, 0.7f to 0.1f, 0.78f to 0.3f, 0.5f to 0.48f, 0.15f to 0.72f, 0.3f to 0.97f, 0.7f to 0.95f, 0.85f to 0.72f, 0.5f to 0.48f)),
         '9' to listOf(listOf(0.82f to 0.36f, 0.5f to 0.52f, 0.18f to 0.32f, 0.4f to 0.04f, 0.78f to 0.14f, 0.84f to 0.5f, 0.64f to 0.99f))
     )

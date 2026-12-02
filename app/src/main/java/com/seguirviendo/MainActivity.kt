@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private var localPending = false
     private var sig = ""
     private val covers = ArrayList<View>()
+    private lateinit var counter: TvCounter
     private val cache = HashMap<String, Bitmap>()
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -70,12 +71,12 @@ class MainActivity : Activity() {
     }
     private fun neon(b: TextView, color: Int) {
         fun bg(f: Boolean) = GradientDrawable().apply {
-            cornerRadius = dp(30).toFloat(); setColor(if (f) 0xFF1B3FA0.toInt() else night); setStroke(dp(if (f) 3 else 2), color)
+            cornerRadius = dp(30).toFloat(); setColor(if (f) 0xFFFFD23F.toInt() else night); setStroke(dp(if (f) 3 else 2), if (f) 0xFFFFFFFF.toInt() else color)
         }
         b.background = bg(false); b.isFocusable = true; b.isClickable = true; b.isAllCaps = false
         b.setTextColor(cream); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); b.setPadding(dp(18), dp(6), dp(18), dp(6))
         b.setTypeface(Typeface.defaultFromStyle(Typeface.ITALIC))
-        b.setOnFocusChangeListener { v, f -> v.background = bg(f) }
+        b.setOnFocusChangeListener { v, f -> v.background = bg(f); (v as? TextView)?.setTextColor(if (f) 0xFF140A28.toInt() else cream) }
     }
 
     override fun onCreate(b: Bundle?) {
@@ -83,16 +84,21 @@ class MainActivity : Activity() {
         Diag.mark(this, "onCreate")
         val s = Store(this)
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
-        val title = SpannableString("Seguir viendo (Javi Videoclub) $ver").apply {
-            val i = indexOf("(Javi"); val j = indexOf(")") + 1
-            setSpan(ForegroundColorSpan(yellow), i, j, 0); setSpan(StyleSpan(Typeface.BOLD_ITALIC), i, j, 0)
-            if (ver.isNotEmpty()) setSpan(ForegroundColorSpan(sky), j + 1, length, 0)
+        // Encabezado: logo con marco gris + versión chiquita abajo + televisor con el total + botones
+        val logoBox = FrameLayout(this).apply {
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            background = GradientDrawable().apply { setColor(0xFF9AA0A8.toInt()); cornerRadius = dp(4).toFloat() }
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.banner); scaleType = ImageView.ScaleType.FIT_XY },
+                FrameLayout.LayoutParams(dp(110), dp(62)))
         }
+        counter = TvCounter(this)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
-            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.banner); scaleType = ImageView.ScaleType.FIT_CENTER },
-                LinearLayout.LayoutParams(dp(82), dp(46)).apply { rightMargin = dp(12) })   // banner antes del título
-            addView(tv(title, 22f, cream, false, true), LinearLayout.LayoutParams(0, WC, 1f))
+            addView(logoBox, LinearLayout.LayoutParams(WC, WC))
+            addView(tv(ver, 11f, sky, true, true), LinearLayout.LayoutParams(WC, WC).apply { gravity = Gravity.BOTTOM; leftMargin = dp(7); bottomMargin = dp(1) })
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(counter, LinearLayout.LayoutParams(dp(113), dp(62)))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
         }
         btnSearch = Button(this).apply { text = "Buscar en Stremio" }; neon(btnSearch, magenta)
         btnAdd = Button(this).apply { text = "Agregar manual" }; neon(btnAdd, sky)
@@ -157,9 +163,9 @@ class MainActivity : Activity() {
         info1.text = if (hasKey) "Cargando tu estantería…" else ""
 
         setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(night); setPadding(dp(24), dp(14), dp(24), dp(14))
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(night); setPadding(dp(24), dp(3), dp(24), dp(14))
             clipChildren = false; clipToPadding = false
-            addView(header, LinearLayout.LayoutParams(MP, WC).apply { bottomMargin = dp(8) })
+            addView(header, LinearLayout.LayoutParams(MP, dp(66)).apply { bottomMargin = dp(1) })
             addView(content, LinearLayout.LayoutParams(MP, 0, 1f))
             addView(wood, LinearLayout.LayoutParams(MP, WC).apply { topMargin = dp(8) })
         })
@@ -292,6 +298,7 @@ class MainActivity : Activity() {
 
     private fun render(focusId: String? = null) {
         val es = Sync.entries
+        counter.set(es)
         val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left + it.item.year }
         if (nsig == sig && covers.isNotEmpty()) return   // nada cambió: no se rearma (evita el pestañeo)
         sig = nsig

@@ -20,6 +20,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.content.DialogInterface
+import kotlin.concurrent.thread
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -27,6 +31,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -109,6 +114,7 @@ class WebActivity : Activity() {
             if (seriesUrl.isBlank()) say("Todavía no marcaste el enlace de esta serie") else web.loadUrl(seriesUrl)
         }
         button("Marcar serie", yellow) { saveLink() }
+        button("Agregar", magenta) { addToShelf() }
         button("Maximizar", sky) { toggleMax() }
         button("Limpiar", sky) { cleanOverlays() }
         button("Dominios", sky) { showHosts() }
@@ -158,7 +164,7 @@ class WebActivity : Activity() {
                 val sch = u.scheme ?: ""
                 if (sch != "http" && sch != "https") return true
                 if (!r.isForMainFrame) return false
-                if (hostAllowed(u.host ?: "")) return false
+                if (hostAllowed(u.host ?: "") || videoHost(u.host ?: "")) return false
                 say("Bloqueado: " + (u.host ?: ""))
                 return true
             }
@@ -179,7 +185,25 @@ class WebActivity : Activity() {
         }
 
         web.webChromeClient = object : WebChromeClient() {
-            override fun onCreateWindow(v: WebView?, dialog: Boolean, gesture: Boolean, msg: Message?): Boolean = false   // sin ventanas nuevas
+            // Ventanas nuevas: solo si las pediste vos con un toque y van al reproductor de video (ok.ru): se abren en esta misma pantalla.
+            override fun onCreateWindow(v: WebView?, dialog: Boolean, gesture: Boolean, msg: Message?): Boolean {
+                if (!gesture || msg == null) return false
+                val tmp = WebView(this@WebActivity)
+                var done = false
+                fun take(url: String?) {
+                    if (done || url.isNullOrBlank() || url == "about:blank") return
+                    done = true
+                    ui.post { handleNewWindow(url); try { tmp.destroy() } catch (e: Exception) { } }
+                }
+                tmp.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest): Boolean { take(r.url.toString()); return true }
+                    override fun onPageStarted(view: WebView, url: String?, icon: Bitmap?) { take(url) }
+                }
+                (msg.obj as WebView.WebViewTransport).webView = tmp
+                msg.sendToTarget()
+                ui.postDelayed({ if (!done) { done = true; try { tmp.destroy() } catch (e: Exception) { } } }, 15000)
+                return true
+            }
             override fun onShowCustomView(view: View, cb: CustomViewCallback) {
                 if (full != null) { cb.onCustomViewHidden(); return }
                 full = view; fullCb = cb
@@ -188,6 +212,96 @@ class WebActivity : Activity() {
                 cursor.bringToFront()
             }
             override fun onHideCustomView() { hideFull() }
+        }
+    }
+
+    private fun videoHost(h: String): Boolean {
+        val x = WebUtil.strip(h)
+        return x == "ok.ru" || x.endsWith(".ok.ru") || x == "okcdn.ru" || x.endsWith(".okcdn.ru")
+    }
+
+    private fun handleNewWindow(url: String) {
+        val u = android.net.Uri.parse(url)
+        val h = u.host ?: ""
+        if (videoHost(h)) {
+            // ok.ru/video/123 -> el reproductor solo (ok.ru/videoembed/123), que ocupa toda la pantalla
+            val m = Regex("^https?://(m\\.)?ok\\.ru/video/(\\d+)").find(url)
+            web.loadUrl(if (m != null) "https://ok.ru/videoembed/" + m.groupValues[2] else url)
+            say("Abriendo el video…")
+        } else if (hostAllowed(h)) web.loadUrl(url)
+        else say("Ventana bloqueada: " + h)
+    }
+
+    // ---- Agregar a la estantería lo que estás viendo (busca el título en TMDB) ----
+    private fun cleanTitle(raw: String?): String {
+        var t = (raw ?: "").trim()
+        for (sep in arrayOf(" | ", " - ", " – ", " — ", " :: ")) if (t.contains(sep)) { t = t.substringBefore(sep).trim() }
+        t = t.replace(Regex("(?i)^(ver|mirar)\\s+"), "").replace(Regex("\\(\\d{4}\\)"), "")
+            .replace(Regex("(?i)\\s+(online|gratis|completa|película completa|pelicula completa|hd)\\b.*$"), "").trim()
+        return t
+    }
+
+    private fun addToShelf() {
+        val st = Store(this)
+        val key = st.tmdbKey
+        if (key.isNullOrBlank()) { say("Falta la clave de TMDB (Más… → Clave de TMDB)"); return }
+        val url = web.url ?: ""
+        val host = WebUtil.host(url)
+        if (!url.startsWith("https://") || !hostAllowed(host)) { say("Volvé a la página de la película o serie (no al video) y probá de nuevo"); return }
+        if (Sync.entries.size >= 9 * 50) { say("La estantería está llena: borrá alguna caja"); return }
+        val input = EditText(this)
+        input.hint = "Título original o en inglés"; input.inputType = InputType.TYPE_CLASS_TEXT; input.setSingleLine(); input.imeOptions = EditorInfo.IME_ACTION_SEARCH
+        val guess = cleanTitle(web.title)
+        if (guess.isNotBlank() && !WebUtil.strip(host).startsWith(guess.lowercase().replace(" ", ""))) input.setText(guess)
+        val dlg = AlertDialog.Builder(this).setTitle("Agregar a la estantería: ¿cómo se llama?").setView(input)
+            .setPositiveButton("Buscar", null).setNegativeButton("Salir", null).create()
+        val go = {
+            val q = input.text.toString().trim()
+            if (q.isNotBlank()) { dlg.dismiss(); searchAndAdd(key, q, url, host) }
+        }
+        dlg.setOnShowListener { dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener { go() } }
+        input.setOnEditorActionListener { _, _, _ -> go(); true }
+        input.setOnKeyListener { _, code, ev ->
+            if (code == KeyEvent.KEYCODE_DPAD_DOWN && ev.action == KeyEvent.ACTION_DOWN) { dlg.getButton(DialogInterface.BUTTON_POSITIVE).requestFocus(); true } else false
+        }
+        dlg.show()
+    }
+
+    private fun searchAndAdd(key: String, q: String, url: String, host: String) {
+        thread {
+            try {
+                val hits = Tmdb.search(key, q)
+                runOnUiThread {
+                    if (hits.isEmpty()) { say("Sin resultados en TMDB"); return@runOnUiThread }
+                    val names = hits.map {
+                        it.title + (if (it.english.isNotBlank() && it.english != it.title) " / ${it.english}" else "") +
+                            (if (it.year.isNotBlank()) " (${it.year})" else "") + " · " + (if (it.tv) "Serie" else "Película")
+                    }.toTypedArray()
+                    AlertDialog.Builder(this).setTitle("¿Cuál es?").setItems(names) { _, i -> saveToShelf(key, hits[i], url, host) }
+                        .setNegativeButton("Salir", null).show()
+                }
+            } catch (e: Exception) { runOnUiThread { say("No pude conectar con TMDB: " + (e.message ?: "")) } }
+        }
+    }
+
+    private fun saveToShelf(key: String, hit: Tmdb.Hit, url: String, host: String) {
+        thread {
+            val st = Store(this)
+            val id = (if (hit.tv) "mt" else "mm") + hit.id
+            var exists = false
+            val a = st.manual()
+            for (k in 0 until a.length()) if (a.getJSONObject(k).optString("id") == id) exists = true
+            val inf = try { Tmdb.info(key, hit.id, hit.tv) } catch (e: Exception) { Tmdb.Info(0, hit.year) }
+            // la página principal es la de la lista permitida que corresponde a este servidor
+            var site = "https://" + host + "/"
+            val ws = st.webSites()
+            for (k in 0 until ws.length()) if (WebUtil.host(ws.getString(k)) == host) site = ws.getString(k)
+            val o = JSONObject().put("id", id).put("name", hit.title).put("type", if (hit.tv) "series" else "movie")
+                .put("poster", hit.poster ?: "").put("pkg", "web:$host").put("label", "Web")
+                .put("rt", if (inf.runtime > 0) inf.runtime else -1).put("yr", inf.year.ifBlank { hit.year })
+                .put("last", System.currentTimeMillis()).put("wsite", site).put("wurl", url)
+            st.addManual(o)
+            runOnUiThread { say(if (exists) "Ya estaba: la actualicé con esta página" else "Agregada a la estantería: " + hit.title) }
         }
     }
 

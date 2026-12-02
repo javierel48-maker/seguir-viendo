@@ -62,11 +62,12 @@ object AdBlock {
         return words.any { path.contains(it) }
     }
 
-    // Esconde los huecos de publicidad más comunes dentro de la página y anula las ventanas nuevas.
+    // Esconde los huecos de publicidad más comunes dentro de la página y anula las ventanas nuevas que no pediste con un toque
+    // (las que sí pediste pasan al navegador, que solo deja abrir el reproductor ok.ru).
     const val CLEAN_JS = "(function(){try{var s=document.createElement('style');" +
         "s.textContent='ins.adsbygoogle,.adsbygoogle,[id^=\"google_ads\"],iframe[src*=\"doubleclick\"],iframe[src*=\"googlesyndication\"]," +
         "iframe[src*=\"adsterra\"],iframe[src*=\"exoclick\"],[id^=\"div-gpt-ad\"],.ad-banner,.ads-banner,.popup-ad{display:none!important}';" +
-        "document.documentElement.appendChild(s);window.open=function(){return null};}catch(e){}})();"
+        "document.documentElement.appendChild(s);var o=window.open;window.open=function(){try{if(navigator.userActivation&&navigator.userActivation.isActive)return o.apply(window,arguments);}catch(e){}return null};}catch(e){}})();"
 
     // Intenta pasar a pantalla completa los videos de la página apenas empiezan (solo si el navegador lo permite).
     const val FS_JS = "(function(){if(window.__svfs)return;window.__svfs=1;document.addEventListener('play',function(e){" +
