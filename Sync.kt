@@ -38,6 +38,10 @@ object Sync {
         if (pkg != null && pkg.isBlank()) { done?.invoke(); return }   // "Otro": no abre nada
         val appCtx = c.applicationContext
         Thread { try { touch(appCtx, i) } catch (e: Exception) { } }.start()
+        if (pkg != null && pkg.startsWith("web:")) {   // navegador propio con las páginas permitidas
+            try { c.startActivity(Intent(c, WebActivity::class.java).putExtra("i", i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+            done?.invoke(); return
+        }
         if (pkg != null) {   // lo agregado a mano: abre la app de la plataforma elegida
             c.packageManager.getLeanbackLaunchIntentForPackage(pkg)?.let { try { c.startActivity(it) } catch (e: Exception) { } }
             done?.invoke(); return
@@ -151,7 +155,7 @@ object Sync {
 
     private fun publishRow(c: Context, s: Store, es: List<Entry>): String {
         return try {
-            val sigNow = es.take(50).joinToString("|") { it.item.id + it.rowTitle + (it.item.poster ?: "") + it.left }
+            val sigNow = es.take(50).joinToString("|") { it.item.id + it.rowTitle + (it.item.poster ?: "") + it.left + it.item.year }
             if (s.channelId > 0 && sigNow == s.pubSig && System.currentTimeMillis() - s.pubTime < 6 * 3600 * 1000L) return " Fila sin cambios."
             val chId = channel(c, s)
             logo(c, chId)
@@ -169,8 +173,8 @@ object Sync {
                     .setIntent(cardIntent(c, e))
                 if (parts != null && parts.size >= 3) b.setDescription("Temporada ${parts[1]} · Episodio ${parts[2]}")
                 val bt = badgeText(e)
-                val nq = if (bt == null) "" else "&n=" + (if (bt.isEmpty()) "-1" else e.left.toString())
-                x.poster?.let { p -> b.setPosterArtUri(Uri.parse("content://com.seguirviendo.posters/p.png?v=13$nq&u=" + Uri.encode(p))) }
+                val nq = (if (bt == null) "" else "&n=" + (if (bt.isEmpty()) "-1" else e.left.toString())) + (if (Regex("\\d{4}").containsMatchIn(x.year)) "&y=" + Uri.encode(x.year) else "")
+                x.poster?.let { p -> b.setPosterArtUri(Uri.parse("content://com.seguirviendo.posters/p.png?v=14$nq&u=" + Uri.encode(p))) }
                 if (c.contentResolver.insert(TvContractCompat.PreviewPrograms.CONTENT_URI, b.build().toContentValues()) != null) n++
             }
             s.pubSig = sigNow; s.pubTime = System.currentTimeMillis()

@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private var localPending = false
     private var sig = ""
     private val covers = ArrayList<View>()
+    private lateinit var counter: TvCounter
     private val cache = HashMap<String, Bitmap>()
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -83,16 +84,21 @@ class MainActivity : Activity() {
         Diag.mark(this, "onCreate")
         val s = Store(this)
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
-        val title = SpannableString("Seguir viendo (Javi Videoclub) $ver").apply {
-            val i = indexOf("(Javi"); val j = indexOf(")") + 1
-            setSpan(ForegroundColorSpan(yellow), i, j, 0); setSpan(StyleSpan(Typeface.BOLD_ITALIC), i, j, 0)
-            if (ver.isNotEmpty()) setSpan(ForegroundColorSpan(sky), j + 1, length, 0)
+        // Encabezado: logo con marco gris + versión chiquita abajo + televisor con el total + botones
+        val logoBox = FrameLayout(this).apply {
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            background = GradientDrawable().apply { setColor(0xFF9AA0A8.toInt()); cornerRadius = dp(4).toFloat() }
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.banner); scaleType = ImageView.ScaleType.FIT_XY },
+                FrameLayout.LayoutParams(dp(110), dp(62)))
         }
+        counter = TvCounter(this)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
-            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.banner); scaleType = ImageView.ScaleType.FIT_CENTER },
-                LinearLayout.LayoutParams(dp(82), dp(46)).apply { rightMargin = dp(12) })   // banner antes del título
-            addView(tv(title, 22f, cream, false, true), LinearLayout.LayoutParams(0, WC, 1f))
+            addView(logoBox, LinearLayout.LayoutParams(WC, WC))
+            addView(tv(ver, 11f, sky, true, true), LinearLayout.LayoutParams(WC, WC).apply { gravity = Gravity.BOTTOM; leftMargin = dp(7); bottomMargin = dp(1) })
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(counter, LinearLayout.LayoutParams(dp(113), dp(62)))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
         }
         btnSearch = Button(this).apply { text = "Buscar en Stremio" }; neon(btnSearch, magenta)
         btnAdd = Button(this).apply { text = "Agregar manual" }; neon(btnAdd, sky)
@@ -101,9 +107,9 @@ class MainActivity : Activity() {
         btnAdd.setOnClickListener { startAdd() }
         btnMore.setOnClickListener {
             val tr = if (Trakt.connected(Store(this))) "Trakt: conectado (volver a conectar)" else "Conectar Trakt"
-            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Diagnóstico de arranque")) { _, w ->
+            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Diagnóstico de arranque")) { _, w ->
                 when (w) {
-                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup()
+                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites()
                     else -> AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(Diag.report(this)).setPositiveButton("Cerrar", null).show()
                 }
             }.show()
@@ -157,9 +163,9 @@ class MainActivity : Activity() {
         info1.text = if (hasKey) "Cargando tu estantería…" else ""
 
         setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(night); setPadding(dp(24), dp(14), dp(24), dp(14))
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(night); setPadding(dp(24), dp(3), dp(24), dp(14))
             clipChildren = false; clipToPadding = false
-            addView(header, LinearLayout.LayoutParams(MP, WC).apply { bottomMargin = dp(8) })
+            addView(header, LinearLayout.LayoutParams(MP, dp(66)).apply { bottomMargin = dp(1) })
             addView(content, LinearLayout.LayoutParams(MP, 0, 1f))
             addView(wood, LinearLayout.LayoutParams(MP, WC).apply { topMargin = dp(8) })
         })
@@ -186,8 +192,20 @@ class MainActivity : Activity() {
     }
 
     // Capítulo siguiente, cuántos faltan y cuándo viste algo por última vez (Trakt), en segundo plano.
+    @Volatile private var traktBusy = false
     private fun refreshTrakt() {
-        thread { try { if (TraktSync.refresh(applicationContext)) { Diag.mark(this, "Trakt actualizado"); refreshLocal() } } catch (e: Exception) { } }
+        if (traktBusy) return
+        traktBusy = true
+        thread {
+            try {
+                val ch = TraktSync.refresh(applicationContext)
+                var tries = 0
+                // Trakt ya sabe lo último que viste y Stremio todavía no: espera y vuelve a leer Stremio para que cambien juntos.
+                while (TraktSync.stale(applicationContext) && tries < 2) { Thread.sleep(45000); Sync.run(applicationContext); tries++ }
+                if (ch || tries > 0) { Diag.mark(this, "Trakt actualizado"); refreshLocal() }
+            } catch (e: Exception) { }
+            traktBusy = false
+        }
     }
 
     // Navegación con el control: por posición exacta en la grilla, sin depender de la geometría de Android.
@@ -280,7 +298,8 @@ class MainActivity : Activity() {
 
     private fun render(focusId: String? = null) {
         val es = Sync.entries
-        val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left }
+        counter.set(es)
+        val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left + it.item.year }
         if (nsig == sig && covers.isNotEmpty()) return   // nada cambió: no se rearma (evita el pestañeo)
         sig = nsig
         shelf.removeAllViews(); covers.clear(); ledges.clear(); selIdx = -1
@@ -357,6 +376,15 @@ class MainActivity : Activity() {
         val strip = FrameLayout(this).apply { setBackgroundColor(0xFF06101F.toInt()) }
         Sync.badgeText(e)?.let { bt ->
             strip.addView(LcdView(this, bt, stripU(w)), FrameLayout.LayoutParams(WC, WC, Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(3) })
+        }
+        run {   // etiqueta de año escrita a mano, a la izquierda del reloj (siempre del mismo tamaño)
+            val sw = (0.318f * w).toInt(); val sh = stripH(w) - (0.04f * w).toInt()
+            val bm = Sticker.bitmap(x.year, sw * 2, sh * 2)
+            if (bm != null) {
+                val m = Sticker.margin(sh * 2) / 2f
+                strip.addView(ImageView(this).apply { setImageBitmap(bm); scaleType = ImageView.ScaleType.FIT_XY },
+                    FrameLayout.LayoutParams(sw + (2 * m).toInt(), sh + (2 * m).toInt(), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = (0.034f * w - m).toInt() })
+            }
         }
         box.addView(strip, LinearLayout.LayoutParams(MP, stripH(w)))   // sin hueco entre la carátula y la franja (el marco celeste no se corta)
         box.setOnFocusChangeListener { v, f ->
@@ -689,19 +717,59 @@ class MainActivity : Activity() {
     }
 
     private fun packageFor(label: String): String {
-        val kw = when (label) { "Netflix" -> "netflix"; "Flow" -> "flow"; "YouTube" -> "youtube"; "Mercado Play" -> "mercado"; else -> return "" }
+        val kw = when (label) { "Netflix" -> "netflix"; "Flow" -> "flow"; "YouTube" -> "youtube"; "Mercado Play" -> "mercado"; "Zoomaníacos" -> "zoo"; else -> return "" }
         return installedApps().firstOrNull { it.second.lowercase().contains(kw) }?.first ?: ""
     }
 
     // Opciones fijas y en este orden; "Otro" no abre ninguna lista.
     private fun pickApp(hit: Tmdb.Hit) {
-        val names = arrayOf("Netflix", "Flow", "YouTube", "Mercado Play", "Otro")
+        val names = arrayOf("Netflix", "Flow", "YouTube", "Mercado Play", "Zoomaníacos", "Navegador web", "Otro")
         AlertDialog.Builder(this).setTitle("¿Dónde la vas a ver?").setItems(names) { _, i ->
-            addManual(hit, if (names[i] == "Otro") "" else packageFor(names[i]), names[i])
+            if (names[i] == "Navegador web") pickSite(hit)
+            else addManual(hit, if (names[i] == "Otro") "" else packageFor(names[i]), names[i])
         }.setNegativeButton("Salir", null).show()
     }
 
-    private fun addManual(hit: Tmdb.Hit, pkg: String, label: String) {
+    // Navegador propio: elegís una de las páginas permitidas (se cargan en Más… → Páginas del navegador web).
+    private fun pickSite(hit: Tmdb.Hit) {
+        val a = Store(this).webSites()
+        val urls = ArrayList<String>()
+        for (i in 0 until a.length()) urls.add(a.getString(i))
+        if (urls.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Navegador web").setMessage("Todavía no hay páginas permitidas. Agregá una y después elegila para esta serie.")
+                .setPositiveButton("Agregar una página") { _, _ -> addSite { pickSite(hit) } }.setNegativeButton("Cancelar", null).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("¿En qué página?").setItems(urls.map { WebUtil.host(it) }.toTypedArray()) { _, i ->
+            addManual(hit, "web:" + WebUtil.host(urls[i]), "Web", urls[i])
+        }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun manageSites() {
+        val s = Store(this)
+        val a = s.webSites()
+        val urls = ArrayList<String>()
+        for (i in 0 until a.length()) urls.add(a.getString(i))
+        val items = (urls.map { WebUtil.host(it) } + "+ Agregar una página").toTypedArray()
+        AlertDialog.Builder(this).setTitle("Páginas permitidas del navegador").setItems(items) { _, w ->
+            if (w == urls.size) addSite { manageSites() }
+            else AlertDialog.Builder(this).setTitle(items[w]).setMessage("¿Sacarla de la lista? Las cajas que ya la usan siguen funcionando.")
+                .setPositiveButton("Sacar") { _, _ -> s.removeWebSite(w); manageSites() }.setNegativeButton("Cancelar", null).show()
+        }.setNegativeButton("Cerrar", null).show()
+    }
+
+    private fun addSite(after: () -> Unit) {
+        val et = EditText(this).apply { hint = "ejemplo: pagina.com"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
+        AlertDialog.Builder(this).setTitle("Dirección de la página").setView(et)
+            .setPositiveButton("Agregar") { _, _ ->
+                val u = WebUtil.norm(et.text.toString())
+                if (u == null) Toast.makeText(this, "Esa dirección no parece válida", Toast.LENGTH_LONG).show()
+                else { Store(this).addWebSite(u); Toast.makeText(this, "Agregada: " + WebUtil.host(u), Toast.LENGTH_SHORT).show() }
+                after()
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun addManual(hit: Tmdb.Hit, pkg: String, label: String, site: String = "") {
         if (lleno()) return
         val key = Store(this).tmdbKey
         thread {
@@ -709,7 +777,8 @@ class MainActivity : Activity() {
             Store(this).addManual(JSONObject().put("id", (if (hit.tv) "mt" else "mm") + hit.id).put("name", hit.title)
                 .put("type", if (hit.tv) "series" else "movie").put("poster", hit.poster ?: "")
                 .put("pkg", pkg).put("label", label).put("rt", if (inf.runtime > 0) inf.runtime else -1)
-                .put("yr", inf.year.ifBlank { hit.year }).put("last", System.currentTimeMillis()))
+                .put("yr", inf.year.ifBlank { hit.year }).put("last", System.currentTimeMillis())
+                .also { o -> if (site.isNotBlank()) o.put("wsite", site) })
             val st = Store(this)
             if (hit.tv && Trakt.connected(st)) {   // serie nueva: el capítulo que dice Trakt; si no figura, queda solo "Serie"
                 try {

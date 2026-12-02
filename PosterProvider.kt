@@ -22,7 +22,8 @@ class PosterProvider : ContentProvider() {
         if (!src.startsWith("https://") && !src.startsWith("http://")) throw FileNotFoundException()
         val ctx = context!!
         val nq = uri.getQueryParameter("n")?.toIntOrNull()   // null = sin sticker, -1 = pantalla vacía, N = faltan N capítulos
-        val f = File(ctx.cacheDir, "pv13_" + src.hashCode() + "_" + (nq ?: "x") + ".png")
+        val yr = uri.getQueryParameter("y") ?: ""
+        val f = File(ctx.cacheDir, "pv14_" + src.hashCode() + "_" + (nq ?: "x") + "_" + yr.hashCode() + ".png")
         if (!f.exists()) {
             try {
                 val conn = URL(src.replaceFirst("http://", "https://")).openConnection()
@@ -54,6 +55,16 @@ class PosterProvider : ContentProvider() {
                     val maxW = (640f - w) / 2f - 24f
                     if (Lcd.size(txt, u).first > maxW) u = u * maxW / Lcd.size(txt, u).first
                     Lcd.draw(c, 640f - 22f, 360f - 22f, txt, u)
+                }
+                if (yr.isNotEmpty()) {   // etiqueta de año a la izquierda del póster (no lo tapa)
+                    val sw = minOf(116f, left - 3f - 22f - 8f).toInt()
+                    if (sw >= 40) {
+                        val sh = 94
+                        Sticker.bitmap(yr, sw, sh)?.let { b ->
+                            val m = Sticker.margin(sh)
+                            c.drawBitmap(b, (22 - m).toFloat(), (360 - 22 - sh - m + 2).toFloat(), Paint(Paint.FILTER_BITMAP_FLAG))
+                        }
+                    }
                 }
                 val tmp = File(f.path + ".tmp")
                 tmp.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
