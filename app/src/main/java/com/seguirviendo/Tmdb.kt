@@ -32,9 +32,9 @@ object Tmdb {
         return out.take(12)
     }
 
-    private fun getJson(key: String, path: String): JSONObject {
+    private fun getJson(key: String, path: String, lang: String = "en-US"): JSONObject {
         val bearer = key.length > 60
-        val u = "https://api.themoviedb.org/3$path" + (if (path.contains("?")) "&" else "?") + "language=en-US" + (if (bearer) "" else "&api_key=" + Uri.encode(key))
+        val u = "https://api.themoviedb.org/3$path" + (if (path.contains("?")) "&" else "?") + "language=" + lang + (if (bearer) "" else "&api_key=" + Uri.encode(key))
         val c = URL(u).openConnection() as HttpURLConnection
         c.connectTimeout = 10000; c.readTimeout = 15000
         if (bearer) c.setRequestProperty("Authorization", "Bearer $key")
@@ -65,6 +65,22 @@ object Tmdb {
         if (vals.isEmpty()) { val r = j.optJSONObject("last_episode_to_air")?.optInt("runtime", 0) ?: 0; if (r > 0) vals.add(r) }
         val rt = vals.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: 0
         return Info(rt, yr)
+    }
+
+    // Título en castellano (Argentina). id: código de IMDb (tt...) o el de una caja manual (mt123 / mm123). null = no hay.
+    fun spanishTitle(key: String, id: String, movie: Boolean): String? {
+        var tmdbId = 0; var tv = !movie
+        if (id.startsWith("tt")) {
+            val j = getJson(key, "/find/$id?external_source=imdb_id")
+            val o = j.optJSONArray(if (movie) "movie_results" else "tv_results")?.optJSONObject(0) ?: return null
+            tmdbId = o.getInt("id")
+        } else {
+            tmdbId = id.substring(2).toIntOrNull() ?: return null
+            tv = id.startsWith("mt")
+        }
+        val j = getJson(key, "/" + (if (tv) "tv" else "movie") + "/" + tmdbId, "es-AR")
+        val t = str(j, if (tv) "name" else "title")
+        return t.ifBlank { null }
     }
 
     // Año (o período) de un título de Stremio a partir de su código de IMDb. "" = TMDB no lo tiene.

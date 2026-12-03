@@ -61,6 +61,9 @@ class WebActivity : Activity() {
     private val seen = ConcurrentHashMap<String, Boolean>()   // servidores que cargó la página (true = bloqueado)
     private var maxed = false
     private var lastOk = 0L
+    private var itemName = ""
+    private var pendingSearch = false
+    private var autoClean = false
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun say(t: String) { Toast.makeText(this, t, Toast.LENGTH_SHORT).show() }
@@ -74,6 +77,8 @@ class WebActivity : Activity() {
         var item: JSONObject? = null
         for (k in 0 until a.length()) if (a.getJSONObject(k).optString("id") == itemId) item = a.getJSONObject(k)
         siteUrl = item?.optString("wsite") ?: ""
+        itemName = item?.optString("name") ?: ""
+        pendingSearch = itemName.isNotBlank()
         seriesUrl = item?.optString("wurl") ?: ""
         if (siteUrl.isBlank()) { say("Esta caja no tiene página asociada"); finish(); return }
         allowed.add(WebUtil.host(siteUrl))
@@ -181,7 +186,15 @@ class WebActivity : Activity() {
                 if (maxed) { maxed = false; bar.visibility = View.VISIBLE }
             }
 
-            override fun onPageFinished(v: WebView, url: String?) { v.evaluateJavascript(AdBlock.CLEAN_JS, null); v.evaluateJavascript(AdBlock.FS_JS, null); v.evaluateJavascript(AdBlock.OBS_JS, null) }
+            override fun onPageFinished(v: WebView, url: String?) {
+                v.evaluateJavascript(AdBlock.CLEAN_JS, null); v.evaluateJavascript(AdBlock.FS_JS, null); v.evaluateJavascript(AdBlock.OBS_JS, null)
+                if (pendingSearch) {
+                    pendingSearch = false
+                    // Si no hay enlace marcado, o el enlace marcado terminó en la página de inicio: busca el título en el buscador de la página
+                    val path = try { android.net.Uri.parse(url ?: "").path ?: "/" } catch (e: Exception) { "/" }
+                    if (seriesUrl.isBlank() || path.isEmpty() || path == "/") autoSearch()
+                }
+            }
         }
 
         web.webChromeClient = object : WebChromeClient() {
@@ -326,14 +339,16 @@ class WebActivity : Activity() {
         Store(this).setWebLink(itemId, u)
         seriesUrl = u
         btnSerie?.let { it.setTextColor(0xFFFFD23F.toInt()); (it.background as? GradientDrawable)?.setStroke(dp(2), 0xFFFFD23F.toInt()) }
-        say("Listo: ese enlace queda para esta serie")
+        val pth = try { android.net.Uri.parse(u).path ?: "" } catch (e: Exception) { "" }
+        if (pth.length <= 1) say("Guardé solo la página de inicio: esa página no tiene dirección propia, así que al abrir se buscará por nombre")
+        else say("Listo, enlace guardado: " + WebUtil.host(u) + pth.take(60))
     }
 
     override fun dispatchKeyEvent(ev: KeyEvent): Boolean {
         if (!ready) return super.dispatchKeyEvent(ev)
         val k = ev.keyCode
         if (k == KeyEvent.KEYCODE_BACK) {
-            if (ev.action == KeyEvent.ACTION_UP) { if (full != null) hideFull() else if (maxed) toggleMax() else if (web.canGoBack()) web.goBack() else finish() }
+            if (ev.action == KeyEvent.ACTION_UP) { if (full != null) hideFull() else if (maxed) { web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null); toggleMax() } else if (web.canGoBack()) web.goBack() else finish() }
             return true
         }
         if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) {
@@ -396,12 +411,34 @@ class WebActivity : Activity() {
     private fun toggleMax() {
         web.evaluateJavascript(AdBlock.MAX_JS) { r ->
             when ((r ?: "").replace("\"", "")) {
-                "on" -> { maxed = true; bar.visibility = View.GONE; say("Maximizado. Atrás para volver") }
+                "on" -> { maxed = true; bar.visibility = View.GONE; say("Maximizado. Atrás para volver"); web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null); startCleaner() }
                 "off" -> { maxed = false; bar.visibility = View.VISIBLE }
                 else -> say("No encontré un video en esta página")
             }
         }
     }
+
+    // Escribe el título en el buscador de la página y lo envía (sirve para la mayoría de los sitios).
+    private fun autoSearch() {
+        val q = org.json.JSONObject.quote(itemName)
+        val js = "(function(q){var sel='input[type=search],input[name=s],input[name=q],input[name=search],input[name=query],input[name=buscar],input[name=keyword],input[name=keywords],input[placeholder*=uscar],input[placeholder*=earch],input[id*=search],input[class*=search]';" +
+            "var els=document.querySelectorAll(sel),inp=null,hid=null;for(var i=0;i<els.length;i++){var e=els[i];if(e.disabled||e.type==='hidden'||e.type==='checkbox'||e.type==='radio'||e.type==='submit')continue;if(e.offsetParent!==null){inp=e;break;}if(!hid)hid=e;}" +
+            "inp=inp||hid;if(!inp)return 0;try{var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(inp,q);}catch(x){inp.value=q;}" +
+            "['input','change'].forEach(function(n){inp.dispatchEvent(new Event(n,{bubbles:true}));});" +
+            "var f=inp.form;if(f){try{if(f.requestSubmit)f.requestSubmit();else f.submit();}catch(x){try{f.submit();}catch(y){}}}" +
+            "else{['keydown','keypress','keyup'].forEach(function(n){inp.dispatchEvent(new KeyboardEvent(n,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));});}return 1;})($q)"
+        web.evaluateJavascript(js) { r -> if ((r ?: "0").replace("\"", "") == "1") say("Buscando: $itemName") else say("No encontré el buscador de la página") }
+    }
+
+    // Limpieza automática mientras estás en pantalla maximizada: cada pocos segundos esconde los carteles que aparezcan encima del video.
+    private val cleaner = object : Runnable {
+        override fun run() {
+            if (!autoClean || !ready) return
+            if (maxed) web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null)
+            ui.postDelayed(this, 3000)
+        }
+    }
+    private fun startCleaner() { if (!autoClean) { autoClean = true; ui.postDelayed(cleaner, 3000) } }
 
     private fun cleanOverlays() {
         web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS) { r ->
@@ -419,5 +456,5 @@ class WebActivity : Activity() {
 
     override fun onResume() { super.onResume(); if (ready) web.onResume() }
     override fun onPause() { if (ready) web.onPause(); super.onPause() }
-    override fun onDestroy() { if (ready) { try { web.destroy() } catch (e: Exception) { } }; super.onDestroy() }
+    override fun onDestroy() { autoClean = false; ui.removeCallbacksAndMessages(null); if (ready) { try { web.destroy() } catch (e: Exception) { } }; super.onDestroy() }
 }

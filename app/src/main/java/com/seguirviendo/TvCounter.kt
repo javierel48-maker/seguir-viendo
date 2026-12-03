@@ -35,7 +35,7 @@ class TvCounter(ctx: Context) : View(ctx) {
         c.scale(s, s)
         val top = H * 0.14f; val bh = H - top - H * 0.05f; val cx = W / 2f
         p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = 3f; p.color = rgb(150, 150, 155)
-        c.drawLine(cx - 4f, top + 2f, cx - 22f, 2f, p); c.drawLine(cx + 4f, top + 2f, cx + 22f, 2f, p)
+        c.drawLine(cx - 4f, top + 2f, cx - 20f, 8f, p); c.drawLine(cx + 4f, top + 2f, cx + 20f, 8f, p)
         p.style = Paint.Style.FILL; p.color = rgb(95, 95, 100)
         c.drawArc(RectF(cx - 14f, top - 6f, cx + 14f, top + 10f), 180f, 180f, true, p)
         p.color = rgb(30, 30, 34)
@@ -59,24 +59,24 @@ class TvCounter(ctx: Context) : View(ctx) {
         for (i in 0 until 8) { p.color = cols[i]; c.drawRect(scr.left + i * bw, scr.top, scr.left + (i + 1) * bw + 0.5f, scr.bottom, p) }
         p.color = Color.argb(40, 255, 255, 255)   // brillo del vidrio
         c.drawOval(RectF(scr.left - scr.width() * 0.2f, scr.top - scr.height() * 0.55f, scr.left + scr.width() * 0.8f, scr.top + scr.height() * 0.45f), p)
-        val sh = scr.height(); val sw = scr.width(); val mid = scr.left + sw / 2f
+        val sh = scr.height(); val sw = bw * 7f; val mid = scr.left + sw / 2f   // centrado en las 7 barras de colores (la 8ª se confunde con el borde)
         // texto de abajo (una sola línea) sobre franja oscura
         val sub = (if (series == 1) "1 SERIE" else "$series SERIES") + " · " + (if (movies == 1) "1 PELI" else "$movies PELIS")
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG); tp.typeface = Typeface.DEFAULT_BOLD; tp.color = rgb(242, 238, 255)
-        tp.textSize = sh * 0.15f
-        val maxW = sw - 14f
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG); tp.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); tp.color = rgb(242, 238, 255)
+        tp.textSize = sh * 0.21f
+        val maxW = sw - 10f
         if (tp.measureText(sub) > maxW) tp.textSize = tp.textSize * maxW / tp.measureText(sub)
-        val bandH = sh * 0.30f; val bandTop = sh - bandH - sh * 0.08f + scr.top
+        val bandH = sh * 0.34f; val bandTop = sh - bandH - sh * 0.06f + scr.top
         val tw = tp.measureText(sub)
         p.color = Color.argb(235, 8, 6, 22)
-        c.drawRoundRect(RectF(mid - tw / 2f - 8f, bandTop, mid + tw / 2f + 8f, bandTop + bandH), 6f, 6f, p)
+        c.drawRoundRect(RectF(mid - tw / 2f - 5f, bandTop, mid + tw / 2f + 5f, bandTop + bandH), 6f, 6f, p)
         c.drawText(sub, mid - tw / 2f, bandTop + bandH / 2f - (tp.ascent() + tp.descent()) / 2f, tp)
         // número grande
         val np = Paint(Paint.ANTI_ALIAS_FLAG); np.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
         val txt = total.toString()
-        np.textSize = sh * (if (txt.length <= 2) 0.58f else if (txt.length == 3) 0.46f else 0.36f)
+        np.textSize = sh * (if (txt.length <= 2) 0.52f else if (txt.length == 3) 0.42f else 0.34f)
         val nb = android.graphics.Rect(); np.getTextBounds(txt, 0, txt.length, nb)
-        val ny = scr.top + sh * 0.34f + nb.height() / 2f
+        val ny = scr.top + (bandTop - scr.top) / 2f + nb.height() / 2f   // centrado en el espacio sobre la franja
         val nx = mid - np.measureText(txt) / 2f
         np.style = Paint.Style.STROKE; np.strokeWidth = 3.4f; np.strokeJoin = Paint.Join.ROUND; np.color = rgb(20, 8, 40)
         c.drawText(txt, nx, ny, np)

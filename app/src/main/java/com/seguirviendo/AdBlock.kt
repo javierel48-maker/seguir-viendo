@@ -41,7 +41,12 @@ object AdBlock {
         "go.oclasrv.com", "oclasrv.com", "ad-delivery.net", "ad.doubleclick.net", "popunder.net", "pop-under.com",
         "aarems.org", "aqml.org", "bancadeltempoidea.org", "directyp.org", "show-creative1.com", "show-sb.com",
         "storageimagedisplay.com", "cloudpiko.com", "apptracer.ru", "cloudflareinsights.com",
-        "trackingclick.net", "clickfuse.com", "linkbucks.com", "adf.ly", "shorte.st", "bc.vc", "ouo.io"
+        "trackingclick.net", "clickfuse.com", "linkbucks.com", "adf.ly", "shorte.st", "bc.vc", "ouo.io",
+        // v32: Shein (cartel de cupones dentro del reproductor), rastreo y anuncios vistos en "Dominios"
+        "shein.com", "sheingsp.com", "ltwebstatic.com", "dotfashion.cn", "shop-mora.com", "tiktokcdn.com", "apitd.net",
+        "srmdata-us.com", "facebook.net", "facebook.com", "ecs.us-west-2.on.aws",
+        "405kk.com", "484r.com", "audinifer.com", "bblaa.com", "huntrexus.com", "inkvm.com", "arctiumplunger.com",
+        "llvpn.com", "luugy.com", "vibuxer.com"
     )
 
     // Partes de la dirección que casi siempre son publicidad.
@@ -57,6 +62,7 @@ object AdBlock {
             h = h.substring(i + 1)
             if (!h.contains('.')) break
         }
+        if (host.endsWith(".cfd") || host.endsWith(".rest")) return true   // terminaciones que casi solo usa la publicidad
         if (host.startsWith("ads.") || host.startsWith("adserver.") || host.startsWith("tracking.") || host.startsWith("popunder.")) return true
         val path = (u.path ?: "").lowercase()
         return words.any { path.contains(it) }
@@ -78,9 +84,11 @@ object AdBlock {
     // y no toca nada que tenga adentro un video o el reproductor (ok.ru).
     val CLEAN_OVERLAYS_JS = """
 (function(){var n=0,W=innerWidth,H=innerHeight,A=W*H;
-function keep(e){return e.tagName==='VIDEO'||e.hasAttribute('data-svmax')||e.hasAttribute('data-svsv')||!!e.querySelector('video,[data-svmax],iframe[src*="ok.ru"],iframe[src*="okcdn"]')||(e.tagName==='IFRAME'&&/ok\.ru|okcdn/i.test(e.src||''));}
+function keep(e){return e.tagName==='VIDEO'||e.hasAttribute('data-svmax')||e.hasAttribute('data-svsv')||!!e.querySelector('video,[data-svmax],iframe[src*="ok.ru"],iframe[src*="okcdn"]')||(e.tagName==='IFRAME'&&/ok\.ru|okcdn|streamhg|hglink/i.test(e.src||''));}
 function area(e){var r=e.getBoundingClientRect();var a=r.width*r.height;var k=e.children;for(var i=0;i<k.length;i++){var q=k[i].getBoundingClientRect();a=Math.max(a,q.width*q.height);}
 if(e.shadowRoot){e.shadowRoot.querySelectorAll('*').forEach(function(s){var q=s.getBoundingClientRect();a=Math.max(a,q.width*q.height);});}return a;}
+var AD=/shein|shop-mora|ltwebstatic|tiktok|doubleclick|googlesyndication|adsterra|exoclick|\.cfd|\.rest|popads|propeller/i;
+document.querySelectorAll('iframe').forEach(function(f){try{var s=f.src||'';if(AD.test(s)&&!/ok\.ru|okcdn|streamhg|hglink/i.test(s)){f.style.setProperty('display','none','important');n++;}}catch(x){}});
 document.documentElement.querySelectorAll('*').forEach(function(e){try{
 var t=e.tagName;if(t==='HTML'||t==='BODY'||t==='HEAD'||t==='SCRIPT'||t==='STYLE'||t==='LINK'||t==='META')return;
 var cs=getComputedStyle(e);if(cs.display==='none'||cs.visibility==='hidden')return;
@@ -93,7 +101,7 @@ return n;})()
 
     // Vigila la página: lo que se agrega DESPUÉS de cargar y queda flotando grande encima (cartel de publicidad) se esconde solo.
     const val OBS_JS = "(function(){if(window.__svobs)return;window.__svobs=1;var q=[],t=null;" +
-        "function keep(e){return e.tagName==='VIDEO'||e.hasAttribute('data-svmax')||e.hasAttribute('data-svsv')||!!e.querySelector('video,[data-svmax],iframe[src*=\"ok.ru\"],iframe[src*=\"okcdn\"]')||(e.tagName==='IFRAME'&&/ok\\.ru|okcdn/i.test(e.src||''));}" +
+        "function keep(e){return e.tagName==='VIDEO'||e.hasAttribute('data-svmax')||e.hasAttribute('data-svsv')||!!e.querySelector('video,[data-svmax],iframe[src*=\"ok.ru\"],iframe[src*=\"okcdn\"]')||(e.tagName==='IFRAME'&&/ok\\.ru|okcdn|streamhg|hglink/i.test(e.src||''));}" +
         "function chk(){t=null;var W=innerWidth,H=innerHeight;q.forEach(function(e){try{if(!e.isConnected)return;var cs=getComputedStyle(e);if(cs.display==='none')return;" +
         "var fx=cs.position==='fixed',ab=cs.position==='absolute'&&(parseInt(cs.zIndex)||0)>=1000;if(!fx&&!ab)return;if(keep(e))return;" +
         "var r=e.getBoundingClientRect();if(r.width*r.height<W*H*0.1)return;e.style.setProperty('display','none','important');}catch(x){}});q=[];}" +

@@ -163,7 +163,7 @@ class MainActivity : Activity() {
         info1.text = if (hasKey) "Cargando tu estantería…" else ""
 
         setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(night); setPadding(dp(24), dp(3), dp(24), dp(14))
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(night); setPadding(dp(24), dp(8), dp(24), dp(14))
             clipChildren = false; clipToPadding = false
             addView(header, LinearLayout.LayoutParams(MP, dp(66)).apply { bottomMargin = dp(1) })
             addView(content, LinearLayout.LayoutParams(MP, 0, 1f))
@@ -334,6 +334,8 @@ class MainActivity : Activity() {
         setStroke(dp(if (f || mv) 4 else 1), if (mv) magenta else if (f) sky else 0xFF1A1A1A.toInt())
     }
 
+    private var topOpen = false   // la caja elegida está en la primera fila: se deja sobresalir por arriba sin esperar al scroll
+
     private fun select(i: Int) { selIdx = i; updateClip() }
 
     // Las filas de arriba y de abajo se cortan a la mitad en el borde de la madera. Solo con el scroll al principio
@@ -341,7 +343,7 @@ class MainActivity : Activity() {
     private fun updateClip() {
         val w = scroll.width; val h = scroll.height
         if (w == 0 || h == 0) return
-        scroll.clipBounds = if (scroll.scrollY <= 0) android.graphics.Rect(0, -dp(80), w, h) else android.graphics.Rect(0, 0, w, h)
+        scroll.clipBounds = if (scroll.scrollY <= 0 || topOpen) android.graphics.Rect(0, -dp(80), w, h) else android.graphics.Rect(0, 0, w, h)
         covers.forEachIndexed { j, v -> v.alpha = if (j == selIdx || selIdx < 0) 1f else 0.8f }
     }
 
@@ -356,6 +358,8 @@ class MainActivity : Activity() {
         var target = cur
         if (y - cur < up) target = maxOf(0, y - up)
         else if (y + down - cur > vh) target = y + down - vh
+        topOpen = target <= 0
+        updateClip()
         if (target != cur) scroll.smoothScrollTo(0, target)
     }
 
@@ -809,8 +813,29 @@ class MainActivity : Activity() {
         }
     }
 
+    // Título en español (TMDB): se busca una sola vez por título y queda guardado en el aparato ("" = no hay uno distinto).
+    private val esBusy = HashSet<String>()
+    private var shownId = ""
+    private fun spanishTitle(e: Entry): String? {
+        val x = e.item
+        val sp = getSharedPreferences("es_titles", MODE_PRIVATE)
+        if (sp.contains(x.id)) return sp.getString(x.id, "")
+        val key = Store(this).tmdbKey
+        if (key.isNullOrBlank() || !(x.id.startsWith("tt") || Regex("^m[tm]\\d+$").matches(x.id)) || !esBusy.add(x.id)) return null
+        thread {
+            try {
+                val t = Tmdb.spanishTitle(key, x.id, x.type == "movie")
+                val v = if (t.isNullOrBlank() || t.equals(x.name, true)) "" else t
+                sp.edit().putString(x.id, v).apply()
+                runOnUiThread { esBusy.remove(x.id); if (shownId == x.id && v.isNotEmpty()) showInfo(e) }
+            } catch (ex: Exception) { runOnUiThread { esBusy.remove(x.id) } }   // sin internet: reintenta la próxima vez
+        }
+        return null
+    }
+
     private fun showInfo(e: Entry) {
         val x = e.item
+        shownId = x.id
         if (moving == x.id) {
             info1.text = "Moviendo: ${x.name}"; info2.text = "Flechas: mover · OK: soltar acá · Atrás: cancelar"
             info3.text = ""; bar.visibility = View.INVISIBLE
@@ -818,10 +843,12 @@ class MainActivity : Activity() {
         }
         val svc = e.label.removePrefix(x.name).trim()
         val yr = Sync.fmtYear(x.year).let { if (it.isEmpty()) "" else " $it" }
-        val sp = SpannableString(x.name + yr + " " + svc)
-        if (yr.isNotEmpty()) sp.setSpan(ForegroundColorSpan(sky), x.name.length, x.name.length + yr.length, 0)
-        sp.setSpan(ForegroundColorSpan(yellow), x.name.length + yr.length + 1, sp.length, 0)
-        sp.setSpan(StyleSpan(Typeface.BOLD_ITALIC), x.name.length + yr.length + 1, sp.length, 0)
+        val es = spanishTitle(e).let { if (it.isNullOrBlank()) "" else " ($it)" }   // título en español, mismo color que el título
+        val nl = x.name.length + es.length
+        val sp = SpannableString(x.name + es + yr + " " + svc)
+        if (yr.isNotEmpty()) sp.setSpan(ForegroundColorSpan(sky), nl, nl + yr.length, 0)
+        sp.setSpan(ForegroundColorSpan(yellow), nl + yr.length + 1, sp.length, 0)
+        sp.setSpan(StyleSpan(Typeface.BOLD_ITALIC), nl + yr.length + 1, sp.length, 0)
         info1.text = sp
         val p = x.videoId?.split(":")?.takeIf { it.size >= 3 }
         info2.text = if (x.type == "movie") "Película" else if (p != null) "Temporada ${p[1]} · Episodio ${p[2]}" else "Serie"
@@ -830,7 +857,7 @@ class MainActivity : Activity() {
             info3.text = if (x.duration > 0) (if (x.type == "movie") "Duración: ${x.duration} min" else "Capítulos de ${x.duration} min") else ""
         } else if (x.duration > 0) {
             bar.visibility = View.VISIBLE; bar.progress = (x.offset * 1000 / x.duration).toInt().coerceIn(0, 1000)
-            info3.text = "Minuto ${x.offset / 60000} de ${x.duration / 60000}"
+            info3.text = "Minuto ${x.offset / 60000} de ${x.duration / 60000} (-${maxOf(0L, (x.duration - x.offset) / 60000)})"
         } else { bar.visibility = View.INVISIBLE; info3.text = "" }
     }
 
