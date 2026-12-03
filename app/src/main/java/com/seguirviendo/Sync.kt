@@ -149,7 +149,8 @@ object Sync {
             val svc = m?.second ?: "Stremio"
             val yr = fmtYear(x.year).let { if (it.isEmpty()) "" else " $it" }
             val left = if (x.type != "series") -2 else if (m != null) (mleft[x.id] ?: -1) else (lc.optJSONObject(x.id)?.optInt("n", -1) ?: -1)   // -2 sin sticker, -1 pantalla vacía, 0 vista entera
-            Entry(x, "C", "${x.name} ($svc)", "${x.name}$yr$ep ($svc)", m?.first, left)
+            val es = s.esTitle(x.id).let { if (it.isNullOrBlank()) "" else " ($it)" }   // título en español, si ya se buscó
+            Entry(x, "C", "${x.name} ($svc)", "${x.name}$es$yr$ep ($svc)", m?.first, left)
         }
     }
 
@@ -184,6 +185,24 @@ object Sync {
 
     // Arma la estantería con lo ya guardado, sin red ni publicar la fila (arranque rápido).
     fun load(c: Context) { entries = buildEntries(Store(c)) }
+
+    // Busca (una sola vez por título) el nombre en español de lo que está en la fila. Devuelve true si encontró alguno nuevo.
+    fun fillSpanish(c: Context): Boolean {
+        val s = Store(c); val key = s.tmdbKey
+        if (key.isNullOrBlank()) return false
+        var found = false
+        for (e in entries.take(50)) {
+            val x = e.item
+            if (s.esTitle(x.id) != null) continue
+            if (!(x.id.startsWith("tt") || Regex("^m[tm]\\d+$").matches(x.id))) continue
+            try {
+                val t = Tmdb.spanishTitle(key, x.id, x.type == "movie")
+                val v = if (t.isNullOrBlank() || t.equals(x.name, true)) "" else t
+                s.setEsTitle(x.id, v); if (v.isNotEmpty()) found = true
+            } catch (ex: Exception) { }   // sin internet: se reintenta la próxima vez
+        }
+        return found
+    }
 
     // Reordena y republica la fila sin tocar la red (cambios locales: abrir, agregar, borrar, marcar vista).
     fun rebuild(c: Context) {

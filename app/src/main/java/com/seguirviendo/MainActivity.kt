@@ -260,6 +260,7 @@ class MainActivity : Activity() {
                 syncing = false
                 runOnUiThread { login.visibility = View.GONE; shelfFrame.visibility = View.VISIBLE; render(); Sync.askRowOnce(this) }
                 refreshTrakt()
+                if (Sync.fillSpanish(this)) Sync.rebuild(this)   // títulos en español para la fila (en segundo plano, una sola vez por título)
             } catch (x: Exception) {
                 syncing = false
                 runOnUiThread {
@@ -370,27 +371,30 @@ class MainActivity : Activity() {
             setPadding(dp(2), dp(2), dp(2), dp(2)); background = coverBg(false, e.item.id == moving)
             pivotX = w / 2f; pivotY = h.toFloat()   // crece hacia arriba, apoyada en la repisa
         }
+        // Caja de tamaño fijo: el afiche va entero (a todo el ancho, sin recortar); lo que sobra abajo es la barra negra.
+        // La etiqueta del año y el reloj van encima del borde de abajo, con un margen chico.
+        val content = FrameLayout(this).apply { setBackgroundColor(0xFF06101F.toInt()) }
+        val posterH = minOf(h - dp(4), ((w - dp(4)) * 1.5f).toInt())
         val area = FrameLayout(this).apply { setBackgroundColor(0xFF2A2F36.toInt()) }
         val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         area.addView(img, FrameLayout.LayoutParams(MP, MP))
         if (x.poster != null) poster(x.poster, img)
         else area.addView(tv(x.name, 11f, cream).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(MP, MP))
-        box.addView(area, LinearLayout.LayoutParams(MP, 0, 1f))
-        // franja negra de abajo; el reloj de capítulos que faltan va adentro, sin tapar la carátula
-        val strip = FrameLayout(this).apply { setBackgroundColor(0xFF06101F.toInt()) }
+        content.addView(area, FrameLayout.LayoutParams(MP, posterH, Gravity.TOP))
+        val bm0 = dp(2)   // margen negro de abajo
         Sync.badgeText(e)?.let { bt ->
-            strip.addView(LcdView(this, bt, stripU(w)), FrameLayout.LayoutParams(WC, WC, Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(3) })
+            content.addView(LcdView(this, bt, stripU(w)), FrameLayout.LayoutParams(WC, WC, Gravity.END or Gravity.BOTTOM).apply { rightMargin = dp(3); bottomMargin = bm0 })
         }
-        run {   // etiqueta de año escrita a mano, a la izquierda del reloj (siempre del mismo tamaño)
+        run {   // etiqueta de año escrita a mano (siempre del mismo tamaño)
             val sw = (0.318f * w).toInt(); val sh = stripH(w) - (0.04f * w).toInt()
             val bm = Sticker.bitmap(x.year, sw * 2, sh * 2)
             if (bm != null) {
                 val m = Sticker.margin(sh * 2) / 2f
-                strip.addView(ImageView(this).apply { setImageBitmap(bm); scaleType = ImageView.ScaleType.FIT_XY },
-                    FrameLayout.LayoutParams(sw + (2 * m).toInt(), sh + (2 * m).toInt(), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = (0.034f * w - m).toInt() })
+                content.addView(ImageView(this).apply { setImageBitmap(bm); scaleType = ImageView.ScaleType.FIT_XY },
+                    FrameLayout.LayoutParams(sw + (2 * m).toInt(), sh + (2 * m).toInt(), Gravity.START or Gravity.BOTTOM).apply { leftMargin = (0.034f * w - m).toInt(); bottomMargin = bm0 - m.toInt() })
             }
         }
-        box.addView(strip, LinearLayout.LayoutParams(MP, stripH(w)))   // sin hueco entre la carátula y la franja (el marco celeste no se corta)
+        box.addView(content, LinearLayout.LayoutParams(MP, MP))
         box.setOnFocusChangeListener { v, f ->
             v.background = coverBg(f, e.item.id == moving)
             if (f) {
@@ -818,15 +822,15 @@ class MainActivity : Activity() {
     private var shownId = ""
     private fun spanishTitle(e: Entry): String? {
         val x = e.item
-        val sp = getSharedPreferences("es_titles", MODE_PRIVATE)
-        if (sp.contains(x.id)) return sp.getString(x.id, "")
-        val key = Store(this).tmdbKey
+        val st = Store(this)
+        st.esTitle(x.id)?.let { return it }
+        val key = st.tmdbKey
         if (key.isNullOrBlank() || !(x.id.startsWith("tt") || Regex("^m[tm]\\d+$").matches(x.id)) || !esBusy.add(x.id)) return null
         thread {
             try {
                 val t = Tmdb.spanishTitle(key, x.id, x.type == "movie")
                 val v = if (t.isNullOrBlank() || t.equals(x.name, true)) "" else t
-                sp.edit().putString(x.id, v).apply()
+                st.setEsTitle(x.id, v)
                 runOnUiThread { esBusy.remove(x.id); if (shownId == x.id && v.isNotEmpty()) showInfo(e) }
             } catch (ex: Exception) { runOnUiThread { esBusy.remove(x.id) } }   // sin internet: reintenta la próxima vez
         }

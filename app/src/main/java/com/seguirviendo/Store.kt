@@ -37,6 +37,9 @@ class Store(private val c: Context) {
         } catch (e: Exception) { }
         return out
     }
+    // Títulos en español (TMDB): "" = no hay uno distinto; null = todavía no se buscó.
+    fun esTitle(id: String): String? = c.getSharedPreferences("es_titles", 0).let { if (it.contains(id)) it.getString(id, "") else null }
+    fun setEsTitle(id: String, v: String) { c.getSharedPreferences("es_titles", 0).edit().putString(id, v).apply() }
     fun yearCache(id: String): String? = JSONObject(p.getString("ym", "{}")!!).let { if (it.has(id)) it.getString(id) else null }
     fun setYearCache(id: String, y: String) { p.edit().putString("ym", JSONObject(p.getString("ym", "{}")!!).put(id, y).toString()).apply() }
     fun manual(): JSONArray = JSONArray(p.getString("m", "[]")!!)
