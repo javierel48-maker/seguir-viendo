@@ -597,9 +597,9 @@ class MainActivity : Activity() {
         thread {
             val b = Backup.find(applicationContext)
             runOnUiThread {
-                if (b == null || b.count == 0) { asking = false }
+                if (b == null || (b.count == 0 && b.extrasN == 0)) { asking = false }
                 else AlertDialog.Builder(this).setTitle("Encontré un backup")
-                    .setMessage("Del ${Backup.fmt(b.ts)}, con ${b.count} títulos agregados a mano. ¿Los restauro?")
+                    .setMessage("Del ${Backup.fmt(b.ts)}, con ${b.count} títulos agregados a mano, ${b.webs.length()} webs permitidas y tu orden/cajas borradas. ¿Lo restauro?")
                     .setPositiveButton("Restaurar") { _, _ -> doRestore(b) }
                     .setNegativeButton("No, empezar de cero") { _, _ -> Store(this).backupSig = "x" }
                     .setOnDismissListener { asking = false }.show()
@@ -610,7 +610,7 @@ class MainActivity : Activity() {
     private fun doRestore(b: Backup.Info) {
         thread {
             val n = Backup.restore(applicationContext, b)
-            runOnUiThread { toast(if (n > 0) "Restauré $n títulos" else "No faltaba nada: ya estaba todo"); refreshLocal() }
+            runOnUiThread { toast(if (n > 0) "Restauré $n cosas" else "No faltaba nada: ya estaba todo"); refreshLocal() }
         }
     }
 
@@ -845,7 +845,14 @@ class MainActivity : Activity() {
             info3.text = ""; bar.visibility = View.INVISIBLE
             return
         }
-        val svc = e.label.removePrefix(x.name).trim()
+        val svc = e.label.removePrefix(x.name).trim().let { lb ->
+            val pk = e.pkg
+            if (pk != null && pk.startsWith("web:")) {   // "(Web: danimados.cc)", cortado con puntos suspensivos si es largo
+                var h = pk.removePrefix("web:").removePrefix("www.")
+                if (h.length > 28) h = h.take(27) + "…"
+                "(Web: $h)"
+            } else lb
+        }
         val yr = Sync.fmtYear(x.year).let { if (it.isEmpty()) "" else " $it" }
         val es = spanishTitle(e).let { if (it.isNullOrBlank()) "" else " ($it)" }   // título en español, mismo color que el título
         val nl = x.name.length + es.length

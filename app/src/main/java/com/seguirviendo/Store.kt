@@ -87,12 +87,12 @@ class Store(private val c: Context) {
     fun addWebSite(url: String) {
         val a = webSites()
         for (i in 0 until a.length()) if (a.getString(i) == url) return
-        a.put(url); p.edit().putString("ws", a.toString()).apply()
+        a.put(url); p.edit().putString("ws", a.toString()).apply(); bk()
     }
     fun removeWebSite(idx: Int) {
         val a = webSites(); val n = JSONArray()
         for (i in 0 until a.length()) if (i != idx) n.put(a.getString(i))
-        p.edit().putString("ws", n.toString()).apply()
+        p.edit().putString("ws", n.toString()).apply(); bk()
     }
     fun setWebLink(id: String, url: String) {
         val a = manual()
@@ -129,9 +129,9 @@ class Store(private val c: Context) {
     fun leftWatched(id: String): Long = leftJson().optJSONObject(id)?.optLong("w", 0L) ?: 0L
     // Posiciones movidas a mano: id -> "fecha de último visto" inventada, que vale hasta que lo vuelvas a ver.
     fun moved(): JSONObject = try { JSONObject(p.getString("mv", "{}")!!) } catch (e: Exception) { JSONObject() }
-    fun setMoved(id: String, v: Long, r: Long) { p.edit().putString("mv", moved().put(id, JSONObject().put("v", v).put("r", r)).toString()).apply() }
-    fun setMovedRaw(id: String, o: JSONObject) { p.edit().putString("mv", moved().put(id, o).toString()).apply() }
-    fun clearMoved(id: String) { val j = moved(); j.remove(id); p.edit().putString("mv", j.toString()).apply() }
+    fun setMoved(id: String, v: Long, r: Long) { p.edit().putString("mv", moved().put(id, JSONObject().put("v", v).put("r", r)).toString()).apply(); bk() }
+    fun setMovedRaw(id: String, o: JSONObject) { p.edit().putString("mv", moved().put(id, o).toString()).apply(); bk() }
+    fun clearMoved(id: String) { val j = moved(); j.remove(id); p.edit().putString("mv", j.toString()).apply(); bk() }
     fun leftFor(id: String): Int = try { JSONObject(p.getString("lc", "{}")!!).optJSONObject(id)?.optInt("n", -1) ?: -1 } catch (e: Exception) { -1 }
     fun leftAge(id: String): Long = try {
         val t = JSONObject(p.getString("lc", "{}")!!).optJSONObject(id)?.optLong("t", 0L) ?: 0L
@@ -142,5 +142,7 @@ class Store(private val c: Context) {
         p.edit().putString("lc", j.put(id, JSONObject().put("n", n).put("t", System.currentTimeMillis()).put("w", lw)).toString()).apply()
     }
     fun hidden(): JSONObject = JSONObject(p.getString("h", "{}")!!)
-    fun hide(id: String) { p.edit().putString("h", hidden().put(id, System.currentTimeMillis()).toString()).apply() }
+    fun hide(id: String) { p.edit().putString("h", hidden().put(id, System.currentTimeMillis()).toString()).apply(); bk() }
+    fun setHiddenRaw(id: String, t: Long) { p.edit().putString("h", hidden().put(id, t).toString()).apply() }
+    private fun bk() { Backup.saveAsync(c.applicationContext) }
 }

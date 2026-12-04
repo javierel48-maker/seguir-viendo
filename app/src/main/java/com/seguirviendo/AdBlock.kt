@@ -46,7 +46,9 @@ object AdBlock {
         "shein.com", "sheingsp.com", "ltwebstatic.com", "dotfashion.cn", "shop-mora.com", "tiktokcdn.com", "apitd.net",
         "srmdata-us.com", "facebook.net", "facebook.com", "ecs.us-west-2.on.aws",
         "405kk.com", "484r.com", "audinifer.com", "bblaa.com", "huntrexus.com", "inkvm.com", "arctiumplunger.com",
-        "llvpn.com", "luugy.com", "vibuxer.com"
+        "llvpn.com", "luugy.com", "vibuxer.com",
+        // v34: cartel flotante de ELTIOPELIS en animados y servidores de nombres raros
+        "mosevura.com", "beraymoonway.com", "morencius.com", "ecommercesolution.sbs", "fernflavius.cyou"
     )
 
     // Partes de la dirección que casi siempre son publicidad.
@@ -62,7 +64,7 @@ object AdBlock {
             h = h.substring(i + 1)
             if (!h.contains('.')) break
         }
-        if (host.endsWith(".cfd") || host.endsWith(".rest")) return true   // terminaciones que casi solo usa la publicidad
+        if (host.endsWith(".cfd") || host.endsWith(".rest") || host.endsWith(".sbs") || host.endsWith(".cyou")) return true   // terminaciones que casi solo usa la publicidad
         if (host.startsWith("ads.") || host.startsWith("adserver.") || host.startsWith("tracking.") || host.startsWith("popunder.")) return true
         val path = (u.path ?: "").lowercase()
         return words.any { path.contains(it) }
@@ -72,12 +74,43 @@ object AdBlock {
     // (las que sí pediste pasan al navegador, que solo deja abrir el reproductor ok.ru).
     const val CLEAN_JS = "(function(){try{var s=document.createElement('style');" +
         "s.textContent='ins.adsbygoogle,.adsbygoogle,[id^=\"google_ads\"],iframe[src*=\"doubleclick\"],iframe[src*=\"googlesyndication\"]," +
-        "iframe[src*=\"adsterra\"],iframe[src*=\"exoclick\"],[id^=\"div-gpt-ad\"],.ad-banner,.ads-banner,.popup-ad{display:none!important}';" +
+        "iframe[src*=\"adsterra\"],iframe[src*=\"exoclick\"],[id^=\"div-gpt-ad\"],.ad-banner,.ads-banner,.popup-ad,img[src*=\"eltiopelis\" i],img[alt*=\"tiopelis\" i],a[href*=\"eltiopelis\" i]{display:none!important}';" +
         "document.documentElement.appendChild(s);var o=window.open;window.open=function(){try{if(navigator.userActivation&&navigator.userActivation.isActive)return o.apply(window,arguments);}catch(e){}return null};}catch(e){}})();"
 
     // Intenta pasar a pantalla completa los videos de la página apenas empiezan (solo si el navegador lo permite).
     const val FS_JS = "(function(){if(window.__svfs)return;window.__svfs=1;document.addEventListener('play',function(e){" +
         "try{var v=e.target;if(v&&v.requestFullscreen&&!document.fullscreenElement){v.requestFullscreen().catch(function(){});}}catch(x){}},true);})();"
+
+    // Esconde carteles chicos: imágenes con enlace a OTRO sitio que flotan (posición fija/absoluta/sticky) sobre la página.
+    val BANNER_JS = """
+(function(){var n=0,PH=location.hostname,OK=/ok\.ru|okcdn|trakt|themoviedb|imdb|youtube|google|facebook\.com\/sharer/i;
+document.querySelectorAll('a[href]').forEach(function(a){try{var h=a.hostname;if(!h||h===PH||OK.test(a.href))return;var im=a.querySelector('img');if(!im)return;
+var r=a.getBoundingClientRect();if(r.width<40||r.height<16||r.width*r.height>innerWidth*innerHeight*0.2)return;
+var e=a,fl=false;for(var i=0;i<5&&e&&e!==document.body;i++){var p=getComputedStyle(e).position;if(p==='fixed'||p==='absolute'||p==='sticky'){fl=true;break;}e=e.parentElement;}
+if(fl){(e||a).style.setProperty('display','none','important');n++;}}catch(x){}});
+return n;})()
+"""
+
+    // Saca el silencio de los videos (ok.ru arranca mudo).
+    const val UNMUTE_JS = "(function(){try{document.querySelectorAll('video').forEach(function(v){try{if(v.muted)v.muted=false;if(v.volume===0)v.volume=1;}catch(e){}});}catch(e){}})();"
+
+    // ¿Hay un reproductor en la página? (para guardar el capítulo donde estás)
+    const val PLAYER_JS = "(function(){return !!document.querySelector('video,iframe[src*=\"embed\"],iframe[src*=\"player\"],iframe[src*=\"ok.ru\"],iframe[src*=\"earnvids\"],iframe[src*=\"streamhg\"],iframe[src*=\"video\"]');})()"
+
+    // Pausa o reanuda el video (si está en esta misma página). Devuelve 1 si lo encontró.
+    const val PAUSE_JS = "(function(){var v=document.querySelector('video');if(!v)return 0;try{if(v.paused)v.play();else v.pause();}catch(e){return 0;}return 1;})()"
+
+    // Capítulo siguiente (dir=1) o anterior (dir=-1): busca el enlace por su texto.
+    fun navJs(dir: Int) = "(function(d){var re=d>0?/sig(uiente)?|next|»|›|►|▶|→/i:/ant(erior)?|prev(ious)?|«|‹|◄|◀|←/i;" +
+        "var els=document.querySelectorAll('a[href],button'),best=null,sc=0;" +
+        "for(var i=0;i<els.length;i++){var e=els[i];if(e.offsetParent===null)continue;" +
+        "var t=((e.innerText||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.title||'')).trim();" +
+        "var rel=(e.getAttribute('rel')||'').toLowerCase();var s=0;" +
+        "if(t.length<=40&&re.test(t))s+=1;if(/cap|epis|ep\\b/i.test(t))s+=2;" +
+        "if(rel.indexOf(d>0?'next':'prev')>=0)s+=3;" +
+        "var cl=((e.className||'')+' '+(e.id||'')).toString();if(new RegExp(d>0?'next|sig':'prev|ant','i').test(cl))s+=1;" +
+        "if(s>sc){sc=s;best=e;}}" +
+        "if(!best||sc<1)return 0;if(best.href&&best.tagName==='A')location.href=best.href;else best.click();return 1;})(" + dir + ")"
 
     // Oculta las capas que quedan fijas (o flotando con z-index alto) sobre la página: carteles de publicidad.
     // Busca en todo el documento (también fuera del body), mira los hijos y el shadow DOM de contenedores sin tamaño,

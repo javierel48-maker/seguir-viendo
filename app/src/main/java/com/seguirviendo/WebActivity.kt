@@ -64,6 +64,8 @@ class WebActivity : Activity() {
     private var itemName = ""
     private var pendingSearch = false
     private var autoClean = false
+    private var pendingPause: Runnable? = null
+    private var unmuteUntil = 0L
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun say(t: String) { Toast.makeText(this, t, Toast.LENGTH_SHORT).show() }
@@ -91,11 +93,12 @@ class WebActivity : Activity() {
 
     private fun button(text: String, color: Int, act: () -> Unit): Button {
         val bt = Button(this)
-        bt.text = text; bt.isAllCaps = false; bt.textSize = 13f; bt.setTextColor(color)
+        bt.text = text; bt.isAllCaps = false; bt.textSize = 12f; bt.setTextColor(color)
+        bt.minWidth = 0; bt.minimumWidth = 0; bt.setPadding(dp(8), 0, dp(8), 0)
         bt.isFocusable = false
         bt.background = GradientDrawable().apply { setColor(0xFF06101F.toInt()); setStroke(dp(2), color); cornerRadius = dp(8).toFloat() }
         bt.setOnClickListener { act() }
-        bar.addView(bt, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { rightMargin = dp(8) })
+        bar.addView(bt, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { rightMargin = dp(6) })
         return bt
     }
 
@@ -120,6 +123,9 @@ class WebActivity : Activity() {
         }
         button("Marcar serie", yellow) { saveLink() }
         button("Agregar", magenta) { addToShelf() }
+        button("◀ Cap", sky) { navChapter(-1) }
+        button("Cap ▶", sky) { navChapter(1) }
+        button("Pausa", yellow) { togglePause() }
         button("Maximizar", sky) { toggleMax() }
         button("Limpiar", sky) { cleanOverlays() }
         button("Dominios", sky) { showHosts() }
@@ -152,6 +158,7 @@ class WebActivity : Activity() {
         st.javaScriptEnabled = true
         st.domStorageEnabled = true
         st.javaScriptCanOpenWindowsAutomatically = false
+        st.mediaPlaybackRequiresUserGesture = false   // ok.ru no debe arrancar mudo
         st.setSupportMultipleWindows(true)
         st.allowFileAccess = false
         st.allowContentAccess = false
@@ -188,6 +195,11 @@ class WebActivity : Activity() {
 
             override fun onPageFinished(v: WebView, url: String?) {
                 v.evaluateJavascript(AdBlock.CLEAN_JS, null); v.evaluateJavascript(AdBlock.FS_JS, null); v.evaluateJavascript(AdBlock.OBS_JS, null)
+                val uh = try { android.net.Uri.parse(url ?: "").host ?: "" } catch (e: Exception) { "" }
+                if (videoHost(uh)) { unmuteUntil = SystemClock.uptimeMillis() + 12000; ui.removeCallbacks(unmuter); ui.post(unmuter) }
+                ui.postDelayed({ if (ready) web.evaluateJavascript(AdBlock.BANNER_JS, null) }, 2500)
+                ui.postDelayed({ if (ready) web.evaluateJavascript(AdBlock.BANNER_JS, null) }, 6000)
+                checkEpisodePage(url)
                 if (pendingSearch) {
                     pendingSearch = false
                     // Si no hay enlace marcado, o el enlace marcado terminó en la página de inicio: busca el título en el buscador de la página
@@ -358,9 +370,22 @@ class WebActivity : Activity() {
         if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) {
                 val now = SystemClock.uptimeMillis()
-                tap()
-                // Doble OK sobre la página = maximizar el video (o volver a lo normal)
-                if (now - lastOk < 500 && (maxed || cy > bar.height)) { toggleMax(); lastOk = 0L } else lastOk = now
+                if (maxed) {
+                    // Maximizado: un OK = pausa/play (con una pequeña espera), doble OK = volver a lo normal
+                    if (now - lastOk < 500 && pendingPause != null) {
+                        pendingPause?.let { ui.removeCallbacks(it) }; pendingPause = null
+                        toggleMax(); lastOk = 0L
+                    } else {
+                        lastOk = now
+                        val r = Runnable { pendingPause = null; togglePause() }
+                        pendingPause = r
+                        ui.postDelayed(r, 450)
+                    }
+                } else {
+                    tap()
+                    // Doble OK sobre la página = maximizar el video
+                    if (now - lastOk < 500 && cy > bar.height) { toggleMax(); lastOk = 0L } else lastOk = now
+                }
             }
             return true
         }
@@ -389,13 +414,14 @@ class WebActivity : Activity() {
     }
 
     // OK = un toque en el lugar donde está el cursor.
-    private fun tap() {
+    private fun tap() = tapAt(cx, cy)
+
+    private fun tapAt(x: Float, y: Float) {
         val t = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, cx, cy, 0)
+        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0)
         down.source = InputDevice.SOURCE_TOUCHSCREEN
         root.dispatchTouchEvent(down)
         down.recycle()
-        val x = cx; val y = cy
         ui.postDelayed({
             val t2 = SystemClock.uptimeMillis()
             val up = MotionEvent.obtain(t, t2, MotionEvent.ACTION_UP, x, y, 0)
@@ -403,6 +429,50 @@ class WebActivity : Activity() {
             root.dispatchTouchEvent(up)
             up.recycle()
         }, 60)
+    }
+
+    private val unmuter = object : Runnable {
+        override fun run() {
+            if (!ready || SystemClock.uptimeMillis() > unmuteUntil) return
+            web.evaluateJavascript(AdBlock.UNMUTE_JS, null)
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    // Pausa/Play: primero con el video de la página; si no se alcanza (video dentro de otro marco), toca el centro de la pantalla.
+    private fun togglePause() {
+        web.evaluateJavascript(AdBlock.PAUSE_JS) { r ->
+            if ((r ?: "0").replace("\"", "") != "1") {
+                val loc = IntArray(2); web.getLocationOnScreen(loc)
+                val rl = IntArray(2); root.getLocationOnScreen(rl)
+                tapAt((loc[0] - rl[0]) + web.width / 2f, (loc[1] - rl[1]) + web.height / 2f)
+            }
+        }
+    }
+
+    private fun navChapter(dir: Int) {
+        web.evaluateJavascript(AdBlock.navJs(dir)) { r ->
+            if ((r ?: "0").replace("\"", "") != "1") say(if (dir > 0) "No encontré el capítulo siguiente" else "No encontré el capítulo anterior")
+        }
+    }
+
+    // Guarda solo la página del capítulo donde estás (mismo sitio, con reproductor), para que al abrir la caja vuelvas ahí.
+    private fun checkEpisodePage(url: String?) {
+        val u = url ?: return
+        if (!u.startsWith("https://") || u == seriesUrl) return
+        if (WebUtil.strip(WebUtil.host(u)) != WebUtil.strip(WebUtil.host(siteUrl))) return
+        val pth = try { android.net.Uri.parse(u).path ?: "" } catch (e: Exception) { "" }
+        if (pth.length <= 1) return
+        ui.postDelayed({
+            if (!ready || web.url != u) return@postDelayed
+            web.evaluateJavascript(AdBlock.PLAYER_JS) { r ->
+                if ((r ?: "").replace("\"", "") == "true" && u != seriesUrl) {
+                    Store(this).setWebLink(itemId, u)
+                    seriesUrl = u
+                    btnSerie?.let { it.setTextColor(0xFFFFD23F.toInt()); (it.background as? GradientDrawable)?.setStroke(dp(2), 0xFFFFD23F.toInt()) }
+                }
+            }
+        }, 1500)
     }
 
     // Al salir con Home (o cambiar de app) el navegador se cierra: al volver se ve la estantería, no la página.
@@ -443,7 +513,10 @@ class WebActivity : Activity() {
     private fun cleanOverlays() {
         web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS) { r ->
             val n = (r ?: "0").replace("\"", "").toIntOrNull() ?: 0
-            say(if (n > 0) "Ocultadas $n capas" else "No encontré carteles para ocultar")
+            web.evaluateJavascript(AdBlock.BANNER_JS) { r2 ->
+                val m = (r2 ?: "0").replace("\"", "").toIntOrNull() ?: 0
+                say(if (n + m > 0) "Ocultadas ${n + m} capas" else "No encontré carteles para ocultar")
+            }
         }
     }
 
