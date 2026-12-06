@@ -94,9 +94,9 @@ class Store(private val c: Context) {
         for (i in 0 until a.length()) if (i != idx) n.put(a.getString(i))
         p.edit().putString("ws", n.toString()).apply(); bk()
     }
-    fun setWebLink(id: String, url: String) {
+    fun setWebLink(id: String, url: String, auto: Boolean = false) {
         val a = manual()
-        for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.getString("id") == id) o.put("wurl", url) }
+        for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.getString("id") == id) { o.put("wurl", url); o.put("wauto", auto) } }
         saveManual(a)
     }
     fun setInfo(id: String, rt: Int, yr: String) {
@@ -143,6 +143,30 @@ class Store(private val c: Context) {
     }
     fun hidden(): JSONObject = JSONObject(p.getString("h", "{}")!!)
     fun hide(id: String) { p.edit().putString("h", hidden().put(id, System.currentTimeMillis()).toString()).apply(); bk() }
+    // Capítulos marcados como vistos con el botón "Visto" del navegador (por caja).
+    private fun seenPrefs() = c.getSharedPreferences("seen_ep", 0)
+    fun watched(id: String): JSONArray = try { JSONArray(seenPrefs().getString(id, "[]")) } catch (e: Exception) { JSONArray() }
+    fun watchedAll(): JSONObject { val o = JSONObject(); for ((k, v) in seenPrefs().all) try { o.put(k, JSONArray(v as String)) } catch (e: Exception) { }; return o }
+    private fun putWatched(id: String, a: JSONArray) { seenPrefs().edit().putString(id, a.toString()).apply() }
+    fun isWatched(id: String, key: String): Boolean { val a = watched(id); for (i in 0 until a.length()) if (a.getString(i) == key) return true; return false }
+    fun addWatched(id: String, key: String) {
+        if (isWatched(id, key)) return
+        val a = watched(id); a.put(key)
+        val n = JSONArray(); for (i in maxOf(0, a.length() - 400) until a.length()) n.put(a.getString(i))
+        putWatched(id, n); bk()
+    }
+    fun removeWatched(id: String, key: String) {
+        val a = watched(id); val n = JSONArray()
+        for (i in 0 until a.length()) if (a.getString(i) != key) n.put(a.getString(i))
+        putWatched(id, n); bk()
+    }
+    fun mergeWatched(id: String, extra: JSONArray): Int {
+        var n = 0; val a = watched(id)
+        val have = HashSet<String>(); for (i in 0 until a.length()) have.add(a.getString(i))
+        for (i in 0 until extra.length()) if (extra.getString(i) !in have) { a.put(extra.getString(i)); n++ }
+        if (n > 0) putWatched(id, a)
+        return n
+    }
     fun setHiddenRaw(id: String, t: Long) { p.edit().putString("h", hidden().put(id, t).toString()).apply() }
     private fun bk() { Backup.saveAsync(c.applicationContext) }
 }

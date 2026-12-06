@@ -51,7 +51,7 @@ object Sync {
             try { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url(t, i, v, variant))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) }
             catch (e: Exception) { c.packageManager.getLeanbackLaunchIntentForPackage("com.stremio.one")?.let { c.startActivity(it) } }
             done?.invoke()
-        }, 450)
+        }, 250)
     }
 
     // Abre el buscador de Stremio (cierra Stremio y lo abre de cero, como con los títulos).

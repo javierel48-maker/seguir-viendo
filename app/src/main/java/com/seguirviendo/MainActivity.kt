@@ -745,11 +745,13 @@ class MainActivity : Activity() {
         for (i in 0 until a.length()) urls.add(a.getString(i))
         if (urls.isEmpty()) {
             AlertDialog.Builder(this).setTitle("Navegador web").setMessage("Todavía no hay páginas permitidas. Agregá una y después elegila para esta serie.")
-                .setPositiveButton("Agregar una página") { _, _ -> addSite { pickSite(hit) } }.setNegativeButton("Cancelar", null).show()
+                .setPositiveButton("Agregar una página") { _, _ -> addSite({ u -> addManual(hit, "web:" + WebUtil.host(u), "Web", u) }) { } }.setNegativeButton("Cancelar", null).show()
             return
         }
-        AlertDialog.Builder(this).setTitle("¿En qué página?").setItems(urls.map { WebUtil.host(it) }.toTypedArray()) { _, i ->
-            addManual(hit, "web:" + WebUtil.host(urls[i]), "Web", urls[i])
+        val opts = (urls.map { WebUtil.host(it) } + "+ Agregar otra página…").toTypedArray()
+        AlertDialog.Builder(this).setTitle("¿En qué página?").setItems(opts) { _, i ->
+            if (i == urls.size) addSite({ u -> addManual(hit, "web:" + WebUtil.host(u), "Web", u) }) { }
+            else addManual(hit, "web:" + WebUtil.host(urls[i]), "Web", urls[i])
         }.setNegativeButton("Cancelar", null).show()
     }
 
@@ -766,13 +768,13 @@ class MainActivity : Activity() {
         }.setNegativeButton("Cerrar", null).show()
     }
 
-    private fun addSite(after: () -> Unit) {
+    private fun addSite(onAdded: ((String) -> Unit)? = null, after: () -> Unit) {
         val et = EditText(this).apply { hint = "ejemplo: pagina.com"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
         AlertDialog.Builder(this).setTitle("Dirección de la página").setView(et)
             .setPositiveButton("Agregar") { _, _ ->
                 val u = WebUtil.norm(et.text.toString())
                 if (u == null) Toast.makeText(this, "Esa dirección no parece válida", Toast.LENGTH_LONG).show()
-                else { Store(this).addWebSite(u); Toast.makeText(this, "Agregada: " + WebUtil.host(u), Toast.LENGTH_SHORT).show() }
+                else { Store(this).addWebSite(u); Toast.makeText(this, "Agregada: " + WebUtil.host(u), Toast.LENGTH_SHORT).show(); onAdded?.invoke(u) }
                 after()
             }.setNegativeButton("Cancelar", null).show()
     }

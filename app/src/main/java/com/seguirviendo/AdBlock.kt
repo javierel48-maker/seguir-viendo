@@ -91,6 +91,27 @@ if(fl){(e||a).style.setProperty('display','none','important');n++;}}catch(x){}})
 return n;})()
 """
 
+    // Marca los capítulos vistos en una lista (los apaga y les pone una tilde) y se desplaza al siguiente sin ver.
+    // Devuelve "x,y" del siguiente (en píxeles de la página) o "".
+    val MARK_JS = """
+(function(W){
+function key(a){try{var u=new URL(a.getAttribute('href'),location.href);var h=u.hostname.replace(/^www\./,'');
+var m=u.pathname.match(/\/video(?:embed)?\/(\d+)/);if(/(^|\.)ok\.ru$/.test(h)&&m)return 'ok:'+m[1];
+return h+u.pathname.replace(/\/+$/,'').toLowerCase();}catch(e){return '';}}
+function shape(k){if(k.indexOf('ok:')===0)return 'ok';var i=k.indexOf('/');var h=k.slice(0,i),p=k.slice(i+1).split('/');return h+'/'+p[0]+'#'+p.length;}
+var set={},sh={};W.forEach(function(k){set[k]=1;sh[shape(k)]=1;});
+var as=document.querySelectorAll('a[href]'),cand=[],idx={},lastW=-1;
+for(var i=0;i<as.length;i++){var a=as[i],k=key(a);if(!k||!sh[shape(k)])continue;
+if(set[k]){a.style.setProperty('opacity','0.4','important');if(!a.getAttribute('data-svw')){a.setAttribute('data-svw','1');a.insertAdjacentHTML('afterbegin','<b style="color:#3f3;background:#000;padding:0 4px;margin-right:4px;border-radius:3px">\u2713</b>');}}
+if(idx[k]===undefined){idx[k]=cand.length;cand.push({a:a,k:k});if(set[k])lastW=cand.length-1;}}
+if(!cand.length)return '';
+var t=null;for(var j=lastW+1;j<cand.length;j++){if(!set[cand[j].k]){t=cand[j];break;}}
+if(!t)for(var j=0;j<cand.length;j++){if(!set[cand[j].k]){t=cand[j];break;}}
+if(!t)return '';
+t.a.scrollIntoView({block:'center'});var r=t.a.getBoundingClientRect();
+return Math.round(r.left+r.width/2)+','+Math.round(r.top+r.height/2);})(__W__)
+"""
+
     // Saca el silencio de los videos (ok.ru arranca mudo).
     const val UNMUTE_JS = "(function(){try{document.querySelectorAll('video').forEach(function(v){try{if(v.muted)v.muted=false;if(v.volume===0)v.volume=1;}catch(e){}});}catch(e){}})();"
 
@@ -100,17 +121,30 @@ return n;})()
     // Pausa o reanuda el video (si está en esta misma página). Devuelve 1 si lo encontró.
     const val PAUSE_JS = "(function(){var v=document.querySelector('video');if(!v)return 0;try{if(v.paused)v.play();else v.pause();}catch(e){return 0;}return 1;})()"
 
-    // Capítulo siguiente (dir=1) o anterior (dir=-1): busca el enlace por su texto.
-    fun navJs(dir: Int) = "(function(d){var re=d>0?/sig(uiente)?|next|»|›|►|▶|→/i:/ant(erior)?|prev(ious)?|«|‹|◄|◀|←/i;" +
-        "var els=document.querySelectorAll('a[href],button'),best=null,sc=0;" +
-        "for(var i=0;i<els.length;i++){var e=els[i];if(e.offsetParent===null)continue;" +
-        "var t=((e.innerText||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.title||'')).trim();" +
-        "var rel=(e.getAttribute('rel')||'').toLowerCase();var s=0;" +
-        "if(t.length<=40&&re.test(t))s+=1;if(/cap|epis|ep\\b/i.test(t))s+=2;" +
-        "if(rel.indexOf(d>0?'next':'prev')>=0)s+=3;" +
-        "var cl=((e.className||'')+' '+(e.id||'')).toString();if(new RegExp(d>0?'next|sig':'prev|ant','i').test(cl))s+=1;" +
-        "if(s>sc){sc=s;best=e;}}" +
-        "if(!best||sc<1)return 0;if(best.href&&best.tagName==='A')location.href=best.href;else best.click();return 1;})(" + dir + ")"
+    // Capítulo siguiente (dir=1) o anterior (dir=-1). Prefiere los botones propios del sitio ("SIGUIENTE" / "ANTERIOR").
+    // Devuelve "H:<enlace>" (la app decide si es de la misma serie), "C" (hizo clic en un botón) o "0".
+    private const val NAV_JS = """
+(function(d){var SEP='[\\s\\u2190\\u2192\\u00ab\\u00bb\\u2039\\u203a\\u25c0\\u25b6\\u25ba\\u25c4>\\-]*';
+var W=d>0?'(siguiente|next|sig\\.?)':'(anterior|previous|prev\\.?|ant\\.?)';
+var ex=new RegExp('^'+SEP+W+'(\\s*(cap[i\\u00ed]tulo|episodio|ep\\.?))?'+SEP+'$','i');
+var re=d>0?/siguiente|next/i:/anterior|previous|prev/i;
+var els=document.querySelectorAll('a[href],button'),best=null,sc=0;
+for(var i=0;i<els.length;i++){var e=els[i];if(e.offsetParent===null)continue;
+var t=((e.innerText||'')+'').replace(/\s+/g,' ').trim();var s=0;
+if(t.length<=30&&ex.test(t))s=10;
+else{var rel=(e.getAttribute('rel')||'').toLowerCase();
+if(rel.indexOf(d>0?'next':'prev')>=0)s=5;
+else if(t.length<=40&&re.test(t)&&/cap|epis/i.test(t))s=4;}
+if(s>sc){sc=s;best=e;}}
+if(!best||sc<4)return '0';
+var h=best.getAttribute('href');
+if(best.tagName==='A'&&h&&h!=='#'&&h.indexOf('javascript')!==0)return 'H:'+best.href;
+best.click();return 'C';})(__D__)
+"""
+    fun navJs(dir: Int) = NAV_JS.replace("__D__", dir.toString())
+
+    // Marcos (iframes) de la página: para saber por qué un reproductor queda en negro.
+    const val FRAMES_JS = "(function(){var o=[];document.querySelectorAll('iframe').forEach(function(f){var r=f.getBoundingClientRect(),cs=getComputedStyle(f);var hid=cs.display==='none'||cs.visibility==='hidden'||r.width<2;o.push((f.src||f.getAttribute('data-src')||'(sin direccion)').slice(0,70)+' ['+Math.round(r.width)+'x'+Math.round(r.height)+(hid?' OCULTO':'')+']');});return o.join('\\n');})()"
 
     // Oculta las capas que quedan fijas (o flotando con z-index alto) sobre la página: carteles de publicidad.
     // Busca en todo el documento (también fuera del body), mira los hijos y el shadow DOM de contenedores sin tamaño,
@@ -151,9 +185,10 @@ if(S.length){S.forEach(function(x){var v=x.getAttribute('data-svsv');if(v==='~')
 document.querySelectorAll('[data-svmax]').forEach(function(x){x.removeAttribute('data-svmax');});
 document.querySelectorAll('[data-svhide]').forEach(function(x){x.style.removeProperty('display');x.removeAttribute('data-svhide');});
 document.documentElement.style.overflow=window.__svov||'';return 'off';}
-var c=[].slice.call(document.querySelectorAll('video,iframe')).map(function(e){var r=e.getBoundingClientRect();var s=(e.src||e.getAttribute('src')||'');
+function pick(min,sel){return [].slice.call(document.querySelectorAll(sel)).map(function(e){var r=e.getBoundingClientRect();var s=(e.src||e.getAttribute('src')||'');
 var p=(e.tagName==='VIDEO'||/ok\.ru|okcdn|embed|player|video|stream|vid/i.test(s))?1:0;return {e:e,a:r.width*r.height,p:p};})
-.filter(function(o){return o.a>20000;}).sort(function(x,y){return y.p-x.p||y.a-x.a;});
+.filter(function(o){return o.a>min;}).sort(function(x,y){return y.p-x.p||y.a-x.a;})}
+var c=pick(20000,'video,iframe');if(!c.length)c=pick(2500,'video,iframe');if(!c.length)c=pick(2500,'[class*=player],[id*=player],[class*=Player]');
 if(!c.length)return 'none';
 var e=c[0].e;
 function sv(x){if(!x.hasAttribute('data-svsv'))x.setAttribute('data-svsv',x.getAttribute('style')||'~');}

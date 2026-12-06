@@ -18,8 +18,8 @@ import kotlin.concurrent.thread
 // Se guarda en la carpeta Descargas del aparato, fuera de la memoria privada de la app.
 object Backup {
     const val NAME = "javi-videoclub-backup.json"
-    class Info(val ts: Long, val count: Int, val manual: JSONArray, val webs: JSONArray = JSONArray(), val moved: JSONObject = JSONObject(), val hidden: JSONObject = JSONObject()) {
-        val extrasN: Int get() = webs.length() + moved.length() + hidden.length()
+    class Info(val ts: Long, val count: Int, val manual: JSONArray, val webs: JSONArray = JSONArray(), val moved: JSONObject = JSONObject(), val hidden: JSONObject = JSONObject(), val watched: JSONObject = JSONObject()) {
+        val extrasN: Int get() = webs.length() + moved.length() + hidden.length() + watched.length()
     }
 
     fun fmt(ts: Long): String = SimpleDateFormat("d/M/yyyy HH:mm", Locale("es", "AR")).format(Date(ts))
@@ -36,7 +36,7 @@ object Backup {
             val j = JSONObject(text)
             if (j.optString("app") != "javi-videoclub") return null
             val a = j.getJSONArray("manual")
-            Info(j.optLong("ts"), a.length(), a, j.optJSONArray("webSites") ?: JSONArray(), j.optJSONObject("moved") ?: JSONObject(), j.optJSONObject("hidden") ?: JSONObject())
+            Info(j.optLong("ts"), a.length(), a, j.optJSONArray("webSites") ?: JSONArray(), j.optJSONObject("moved") ?: JSONObject(), j.optJSONObject("hidden") ?: JSONObject(), j.optJSONObject("watched") ?: JSONObject())
         } catch (e: Exception) { null }
     }
 
@@ -101,16 +101,16 @@ object Backup {
     fun save(c: Context, allowEmpty: Boolean = false, force: Boolean = false): String {
         val s = Store(c)
         val items = s.manual()
-        val webs = s.webSites(); val mv = s.moved(); val hd = s.hidden()
-        if (items.length() == 0 && webs.length() == 0 && mv.length() == 0 && hd.length() == 0 && !allowEmpty) return "Sin títulos manuales: no se toca el backup."
+        val webs = s.webSites(); val mv = s.moved(); val hd = s.hidden(); val wt = s.watchedAll()
+        if (items.length() == 0 && webs.length() == 0 && mv.length() == 0 && hd.length() == 0 && wt.length() == 0 && !allowEmpty) return "Sin títulos manuales: no se toca el backup."
         if (s.backupSig == null) {   // instalación nueva: no pisar un backup anterior que todavía no se restauró
             val old = find(c)
-            if (old != null && (old.count > 0 || old.extrasN > 0) && ((ids(old.manual) - ids(items)).isNotEmpty() || old.extrasN > webs.length() + mv.length() + hd.length())) return "Hay un backup anterior sin restaurar."
+            if (old != null && (old.count > 0 || old.extrasN > 0) && ((ids(old.manual) - ids(items)).isNotEmpty() || old.extrasN > webs.length() + mv.length() + hd.length() + wt.length())) return "Hay un backup anterior sin restaurar."
         }
-        val sig = items.toString() + webs.toString() + mv.toString() + hd.toString()
+        val sig = items.toString() + webs.toString() + mv.toString() + hd.toString() + wt.toString()
         if (!force && s.backupSig == sig && find(c) != null) return "Backup al día."
         val data = JSONObject().put("app", "javi-videoclub").put("version", 1).put("ts", System.currentTimeMillis())
-            .put("count", items.length()).put("manual", items).put("webSites", webs).put("moved", mv).put("hidden", hd).toString()
+            .put("count", items.length()).put("manual", items).put("webSites", webs).put("moved", mv).put("hidden", hd).put("watched", wt).toString()
         return if (write(c, data)) { s.backupSig = sig; "Backup guardado." } else "No pude guardar el backup."
     }
 
@@ -135,6 +135,7 @@ object Backup {
         for (k in b.moved.keys()) if (!mv.has(k)) { s.setMovedRaw(k, b.moved.getJSONObject(k)); n++ }
         val hd = s.hidden()
         for (k in b.hidden.keys()) if (!hd.has(k)) { s.setHiddenRaw(k, b.hidden.getLong(k)); n++ }
+        for (k in b.watched.keys()) n += s.mergeWatched(k, b.watched.getJSONArray(k))
         return n
     }
 }
