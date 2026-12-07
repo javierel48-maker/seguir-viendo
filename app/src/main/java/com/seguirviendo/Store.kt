@@ -94,6 +94,26 @@ class Store(private val c: Context) {
         for (i in 0 until a.length()) if (i != idx) n.put(a.getString(i))
         p.edit().putString("ws", n.toString()).apply(); bk()
     }
+    // Páginas temporales: valen 7 días y no entran en el backup hasta que las confirmás.
+    fun tempSites(): JSONObject {
+        val o = JSONObject(p.getString("wst", "{}")!!)
+        val now = System.currentTimeMillis(); var ch = false
+        for (k in o.keys().asSequence().toList()) if (o.optLong(k) < now) { o.remove(k); ch = true }
+        if (ch) p.edit().putString("wst", o.toString()).apply()
+        return o
+    }
+    fun addTempSite(url: String) {
+        if (webSites().let { a -> (0 until a.length()).any { a.getString(it) == url } }) return
+        val o = tempSites(); o.put(url, System.currentTimeMillis() + 7L * 86400000L)
+        p.edit().putString("wst", o.toString()).apply()
+    }
+    fun isTempHost(host: String): Boolean { val o = tempSites(); return o.keys().asSequence().any { WebUtil.host(it) == host } }
+    fun confirmTempHost(host: String): Boolean {
+        val o = tempSites(); var url = ""
+        for (k in o.keys().asSequence().toList()) if (WebUtil.host(k) == host) { url = k; o.remove(k) }
+        if (url.isEmpty()) return false
+        p.edit().putString("wst", o.toString()).apply(); addWebSite(url); return true
+    }
     fun setWebLink(id: String, url: String, auto: Boolean = false) {
         val a = manual()
         for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.getString("id") == id) { o.put("wurl", url); o.put("wauto", auto) } }

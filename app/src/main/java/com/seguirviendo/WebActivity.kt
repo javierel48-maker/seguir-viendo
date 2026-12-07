@@ -68,23 +68,39 @@ class WebActivity : Activity() {
     private var pendingPause: Runnable? = null
     private var unmuteUntil = 0L
     private var cleanOn = true
+    private var autoMax = true
+    private var autoSearch = true
+    private var freeMode = false
+    private var pause2 = false
+    private var maxTried = false
+    private var markedOnce = false
+    private var btnConfirm: Button? = null
+    private lateinit var opts: android.content.SharedPreferences
+    private var hideCur: Runnable? = null
     private var staleLink = false
     private var cursorPlaced = false
 
+    private val PADX get() = dp(28)
+    private val PADT get() = dp(10)
+    private val PADB get() = dp(14)
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun say(t: String) { Toast.makeText(this, t, Toast.LENGTH_SHORT).show() }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        opts = getSharedPreferences("webopt", 0)
+        cleanOn = opts.getBoolean("clean", true); autoMax = opts.getBoolean("amax", true); autoSearch = opts.getBoolean("asearch", true)
         itemId = intent.getStringExtra("i") ?: ""
+        freeMode = itemId.isBlank()
         val s = Store(this)
         val a = s.manual()
         var item: JSONObject? = null
         for (k in 0 until a.length()) if (a.getJSONObject(k).optString("id") == itemId) item = a.getJSONObject(k)
-        siteUrl = item?.optString("wsite") ?: ""
+        siteUrl = if (freeMode) (intent.getStringExtra("site") ?: "") else (item?.optString("wsite") ?: "")
         itemName = item?.optString("name") ?: ""
-        pendingSearch = itemName.isNotBlank()
+        pendingSearch = itemName.isNotBlank() && autoSearch
+        pause2 = opts.getBoolean("p2_" + WebUtil.host(siteUrl), false)
         seriesUrl = item?.optString("wurl") ?: ""
         // Enlace guardado AUTOMÁTICAMENTE que no parece de esta serie: se ignora y se busca por nombre (el marcado a mano siempre se respeta).
         if (item?.optBoolean("wauto") == true && seriesUrl.isNotBlank() && nameTokens().isNotEmpty() && !pathHasName(seriesUrl)) { seriesUrl = ""; staleLink = true }
@@ -92,7 +108,9 @@ class WebActivity : Activity() {
         allowed.add(WebUtil.host(siteUrl))
         val ws = s.webSites()
         for (k in 0 until ws.length()) allowed.add(WebUtil.host(ws.getString(k)))
+        for (k in s.tempSites().keys()) allowed.add(WebUtil.host(k))
         buildUi()
+        updateTempBtn()
         ready = true
         if (staleLink) say("El enlace guardado no parecía de esta serie: la busco por nombre")
         web.loadUrl(if (seriesUrl.isNotBlank()) seriesUrl else siteUrl)   // si ya marcaste la serie, abre directo ahí
@@ -103,13 +121,13 @@ class WebActivity : Activity() {
         val sp = android.text.SpannableString(text + "\n" + sub)
         sp.setSpan(android.text.style.RelativeSizeSpan(0.72f), text.length + 1, sp.length, 0)
         sp.setSpan(android.text.style.ForegroundColorSpan(0xFFB9C4E8.toInt()), text.length + 1, sp.length, 0)
-        bt.text = sp; bt.isAllCaps = false; bt.textSize = 11f; bt.setTextColor(color); bt.maxLines = 2; bt.gravity = Gravity.CENTER
+        bt.text = sp; bt.isAllCaps = false; bt.textSize = 10f; bt.setAutoSizeTextTypeUniformWithConfiguration(6, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP); bt.setTextColor(color); bt.maxLines = 2; bt.gravity = Gravity.CENTER
         bt.setLineSpacing(0f, 0.95f)
-        bt.minWidth = 0; bt.minimumWidth = 0; bt.minHeight = 0; bt.minimumHeight = 0; bt.setPadding(dp(6), 0, dp(6), 0)
+        bt.minWidth = 0; bt.minimumWidth = 0; bt.minHeight = 0; bt.minimumHeight = 0; bt.setPadding(dp(2), 0, dp(2), 0)
         bt.isFocusable = false
         bt.background = GradientDrawable().apply { setColor(0xFF06101F.toInt()); setStroke(dp(2), color); cornerRadius = dp(8).toFloat() }
         bt.setOnClickListener { act() }
-        bar.addView(bt, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(52)).apply { rightMargin = dp(4) })
+        bar.addView(bt, LinearLayout.LayoutParams(0, dp(52), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         return bt
     }
 
@@ -118,22 +136,25 @@ class WebActivity : Activity() {
         root.setBackgroundColor(Color.BLACK)
         content = LinearLayout(this)
         content.orientation = LinearLayout.VERTICAL
+        content.setPadding(PADX, PADT, PADX, PADB)   // márgenes seguros: el televisor corta los bordes
         bar = LinearLayout(this)
         bar.orientation = LinearLayout.HORIZONTAL
         bar.gravity = Gravity.CENTER_VERTICAL
         bar.setBackgroundColor(0xFF0B1B4D.toInt())
-        bar.setPadding(dp(10), dp(4), dp(10), dp(4))
+        bar.setPadding(dp(4), dp(4), dp(4), dp(4))
         web = WebView(this)
         setupWeb()
 
         val sky = 0xFF19E3FF.toInt(); val yellow = 0xFFFFD23F.toInt(); val magenta = 0xFFFF2E93.toInt()
-        button("Atrás", "volver", sky) { if (web.canGoBack()) web.goBack() else say("No hay más atrás") }
+        button("Atrás", "volver", sky) { if (web.canGoBack()) web.goBack() else say("Estás en la primera página. Salir te lleva a la estantería") }
         button("Inicio", "portada", sky) { web.loadUrl(siteUrl) }
         btnSerie = button("Serie", "guardada", if (seriesUrl.isBlank()) 0xFF7A8AB8.toInt() else yellow) {
-            if (seriesUrl.isBlank()) say("Todavía no marcaste el enlace de esta serie") else web.loadUrl(seriesUrl)
+            if (freeMode) say("Esto funciona dentro de una caja")
+            else if (seriesUrl.isBlank()) say("Todavía no marcaste el enlace de esta serie") else { say("Abro: " + WebUtil.host(seriesUrl) + (try { android.net.Uri.parse(seriesUrl).path ?: "" } catch (e: Exception) { "" }).take(60)); web.loadUrl(seriesUrl) }
         }
-        button("Marcar serie", "reemplaza enlace", yellow) { saveLink() }
+        button("Marcar", "serie", yellow) { saveLink() }
         button("Buscar", "por nombre", yellow) { searchAgain() }
+        button("Borrar", "enlace", yellow) { clearLink() }
         button("Agregar", "caja nueva", magenta) { addToShelf() }
         button("◀ Cap", "anterior", sky) { navChapter(-1) }
         button("Cap ▶", "siguiente", sky) { navChapter(1) }
@@ -141,10 +162,11 @@ class WebActivity : Activity() {
         button("Pausa", "pausa/sigue", yellow) { togglePause() }
         button("Maximizar", "completa", sky) { toggleMax() }
         button("Limpiar", "carteles", sky) { cleanOverlays() }
-        button("Dominios", "servidores", sky) { showHosts() }
+        button("Dominios", "y opciones", sky) { showHosts() }
+        btnConfirm = button("Confirmar", "pág. temporal", magenta) { confirmTemp() }
         button("Salir", "estantería", magenta) { finish() }
 
-        content.addView(bar, LinearLayout.LayoutParams(MP, dp(64)))
+        content.addView(bar, LinearLayout.LayoutParams(MP, dp(62)))
         content.addView(web, LinearLayout.LayoutParams(MP, 0, 1f))
         root.addView(content, FrameLayout.LayoutParams(MP, MP))
 
@@ -203,8 +225,8 @@ class WebActivity : Activity() {
             }
 
             override fun onPageStarted(v: WebView, url: String?, icon: Bitmap?) {
-                cursorPlaced = false
-                if (maxed) { maxed = false; bar.visibility = View.VISIBLE }
+                cursorPlaced = false; maxTried = false
+                if (maxed) { maxed = false; bar.visibility = View.VISIBLE; cursor.visibility = View.VISIBLE }
             }
 
             override fun onPageFinished(v: WebView, url: String?) {
@@ -215,6 +237,7 @@ class WebActivity : Activity() {
                 ui.postDelayed({ if (ready && cleanOn) web.evaluateJavascript(AdBlock.BANNER_JS, null) }, 6000)
                 checkEpisodePage(url)
                 scheduleMark()
+                scheduleAutoMax(url)
                 if (pendingSearch) {
                     pendingSearch = false
                     // Si no hay enlace marcado, o el enlace marcado terminó en la página de inicio: busca el título en el buscador de la página
@@ -362,6 +385,7 @@ class WebActivity : Activity() {
     }
 
     private fun saveLink() {
+        if (freeMode) { say("Esto funciona dentro de una caja"); return }
         val u = web.url ?: return
         if (!u.startsWith("https://") || !hostAllowed(WebUtil.host(u))) { say("Esta página no se puede marcar"); return }
         Store(this).setWebLink(itemId, u)
@@ -400,7 +424,7 @@ class WebActivity : Activity() {
                 } else {
                     tap()
                     // Doble OK sobre la página = maximizar el video
-                    if (now - lastOk < 500 && cy > bar.height) { toggleMax(); lastOk = 0L } else lastOk = now
+                    if (now - lastOk < 500 && cy > barBottom()) { toggleMax(); lastOk = 0L } else lastOk = now
                 }
             }
             return true
@@ -414,7 +438,7 @@ class WebActivity : Activity() {
         val step = (14 + minOf(rep, 20) * 3) * d
         val w = root.width.toFloat()
         val h = root.height.toFloat()
-        val barH = bar.height.toFloat()
+        val barH = barBottom()
         val scroll = ((70 + minOf(rep, 10) * 12) * d).toInt()
         when (k) {
             KeyEvent.KEYCODE_DPAD_LEFT -> cx -= step
@@ -424,9 +448,20 @@ class WebActivity : Activity() {
             KeyEvent.KEYCODE_DPAD_DOWN ->
                 if (full == null && cy >= h - 40 * d && web.canScrollVertically(1)) web.scrollBy(0, scroll) else cy += step
         }
-        cx = cx.coerceIn(0f, w - 1f)
-        cy = cy.coerceIn(0f, h - 1f)
+        cx = cx.coerceIn(PADX.toFloat(), w - PADX - 1f)
+        cy = cy.coerceIn(PADT.toFloat(), h - PADB - 1f)
+        cursor.visibility = View.VISIBLE; scheduleHide()
         cursor.invalidate()
+    }
+
+    private fun barBottom(): Float = if (bar.visibility == View.VISIBLE) bar.bottom.toFloat() else PADT.toFloat()
+
+    // Con el video maximizado el cursor se esconde a los 3 segundos y reaparece al mover las flechas.
+    private fun scheduleHide() {
+        hideCur?.let { ui.removeCallbacks(it) }
+        if (!maxed) return
+        val r = Runnable { if (maxed) cursor.visibility = View.INVISIBLE }
+        hideCur = r; ui.postDelayed(r, 3000)
     }
 
     // OK = un toque en el lugar donde está el cursor.
@@ -461,7 +496,9 @@ class WebActivity : Activity() {
             if ((r ?: "0").replace("\"", "") != "1") {
                 val loc = IntArray(2); web.getLocationOnScreen(loc)
                 val rl = IntArray(2); root.getLocationOnScreen(rl)
-                tapAt((loc[0] - rl[0]) + web.width / 2f, (loc[1] - rl[1]) + web.height / 2f)
+                val px = (loc[0] - rl[0]) + web.width / 2f; val py = (loc[1] - rl[1]) + web.height / 2f
+                tapAt(px, py)
+                if (pause2) ui.postDelayed({ tapAt(px, py) }, 450)   // algunos reproductores (animados) con el primer toque solo muestran los controles
             }
         }
     }
@@ -511,10 +548,11 @@ class WebActivity : Activity() {
     }
 
     private fun markSeen() {
+        if (freeMode) { say("Esto funciona dentro de una caja"); return }
         val key = epKey(web.url ?: "")
         if (key.isEmpty()) { say("Entrá a un capítulo para marcarlo como visto"); return }
         val st = Store(this)
-        if (st.isWatched(itemId, key)) { st.removeWatched(itemId, key); say("Quité la marca de visto de este capítulo"); return }
+        if (st.isWatched(itemId, key)) { st.removeWatched(itemId, key); say("Quité la marca de visto aquí (en Trakt no se desmarca desde la app)"); runMark(); return }
         st.addWatched(itemId, key)
         say("Capítulo marcado como visto")
         askTrakt()
@@ -547,12 +585,23 @@ class WebActivity : Activity() {
                     val lbl = "T${nx.first}E${nx.second}" + (if (title.isNotBlank()) " – \"$title\"" else "")
                     AlertDialog.Builder(this).setTitle("Trakt").setMessage("¿Registrar $lbl como visto en Trakt?")
                         .setPositiveButton("Sí") { _, _ -> thread {
-                            try { val n = Trakt.markEpisodes(Store(this), tid, listOf(Trakt.Pending(nx.first, nx.second, title))); runOnUiThread { say(if (n > 0) "Registrado en Trakt: $lbl" else "Trakt no lo registró") } }
+                            try { val n = Trakt.markEpisodes(Store(this), tid, listOf(Trakt.Pending(nx.first, nx.second, title))); if (n > 0) refreshCounter(tid); runOnUiThread { say(if (n > 0) "Registrado en Trakt: $lbl" else "Trakt no lo registró") } }
                             catch (x: Exception) { runOnUiThread { say("Error con Trakt: " + (x.message ?: "")) } }
                         } }.setNegativeButton("No", null).show()
                 }
             } catch (x: Exception) { runOnUiThread { say("No pude hablar con Trakt: " + (x.message ?: "")) } }
         }
+    }
+
+    // Después de registrar en Trakt, actualiza cuántos capítulos faltan en la estantería.
+    private fun refreshCounter(tid: Int) {
+        try {
+            val st = Store(this)
+            val pr = Trakt.progress(st, tid.toString())
+            st.setNext(itemId, tid, pr.next?.first ?: 0, pr.next?.second ?: 0, pr.left)
+            st.setLeft(itemId, pr.left, pr.lastWatched)
+            Sync.rebuild(applicationContext)
+        } catch (e: Exception) { }
     }
 
     // Apaga los capítulos vistos de la lista y deja el cursor sobre el siguiente. Corre liviano: solo si hay capítulos marcados.
@@ -563,7 +612,8 @@ class WebActivity : Activity() {
     private fun runMark() {
         if (!ready) return
         val w = Store(this).watched(itemId)
-        if (w.length() == 0) return
+        if (w.length() == 0 && !markedOnce) return
+        if (w.length() > 0) markedOnce = true
         web.evaluateJavascript(AdBlock.MARK_JS.replace("__W__", w.toString())) { r ->
             val v = try { JSONArray("[" + (r ?: "\"\"") + "]").getString(0) } catch (e: Exception) { "" }
             val p = v.split(",")
@@ -587,14 +637,41 @@ class WebActivity : Activity() {
         btnSerie?.let { it.setTextColor(c); (it.background as? GradientDrawable)?.setStroke(dp(2), c) }
     }
 
-    // Olvida el enlace guardado y busca la serie por su nombre en la página.
+    // Busca la serie por su nombre en la página, SIN borrar el enlace guardado.
     private fun searchAgain() {
-        Store(this).setWebLink(itemId, "")
-        seriesUrl = ""
-        serieStyle(false)
+        if (freeMode) { say("Esto funciona dentro de una caja"); return }
         pendingSearch = true
         say("Busco la serie por nombre…")
         web.loadUrl(siteUrl)
+    }
+
+    private fun clearLink() {
+        if (freeMode) { say("Esto funciona dentro de una caja"); return }
+        if (seriesUrl.isBlank()) { say("No hay enlace guardado para borrar"); return }
+        AlertDialog.Builder(this).setTitle("Borrar enlace").setMessage("¿Borrar el enlace guardado de esta serie?\n" + seriesUrl.take(120))
+            .setPositiveButton("Borrar") { _, _ -> Store(this).setWebLink(itemId, ""); seriesUrl = ""; serieStyle(false); say("Enlace borrado") }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun updateTempBtn() { btnConfirm?.visibility = if (Store(this).isTempHost(WebUtil.host(siteUrl))) View.VISIBLE else View.GONE }
+    private fun confirmTemp() {
+        val h = WebUtil.host(siteUrl)
+        if (Store(this).confirmTempHost(h)) say("Página confirmada: $h") else say("Esta página ya es definitiva")
+        updateTempBtn()
+    }
+
+    private fun scheduleAutoMax(url: String?) {
+        val u = url ?: return
+        if (!autoMax) return
+        val pth = try { android.net.Uri.parse(u).path ?: "" } catch (e: Exception) { "" }
+        if (pth.length <= 1) return
+        if (!(videoHost(WebUtil.host(u)) || pathHasName(u) || Regex("(?i)(cap|episod|ver-|watch|video|/\\d)").containsMatchIn(pth))) return
+        for (d in longArrayOf(2500L, 6000L)) ui.postDelayed({
+            if (!ready || maxed || maxTried || web.url != u) return@postDelayed
+            web.evaluateJavascript(AdBlock.PLAYER_JS) { r ->
+                if ((r ?: "").replace("\"", "") == "true" && !maxed && !maxTried) { maxTried = true; toggleMax(true) }
+            }
+        }, d)
     }
 
     // Guarda solo la página del capítulo donde estás (mismo sitio, con reproductor), para que al abrir la caja vuelvas ahí.
@@ -622,12 +699,12 @@ class WebActivity : Activity() {
     // Al salir con Home (o cambiar de app) el navegador se cierra: al volver se ve la estantería, no la página.
     override fun onUserLeaveHint() { finish() }
 
-    private fun toggleMax() {
+    private fun toggleMax(auto: Boolean = false) {
         web.evaluateJavascript(AdBlock.MAX_JS) { r ->
             when ((r ?: "").replace("\"", "")) {
-                "on" -> { maxed = true; bar.visibility = View.GONE; say("Maximizado. Atrás para volver"); if (cleanOn) web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null); startCleaner() }
-                "off" -> { maxed = false; bar.visibility = View.VISIBLE }
-                else -> say("No encontré un video en esta página")
+                "on" -> { maxed = true; bar.visibility = View.GONE; say("Maximizado. Atrás para volver"); if (cleanOn) web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null); startCleaner(); scheduleHide() }
+                "off" -> { maxed = false; bar.visibility = View.VISIBLE; cursor.visibility = View.VISIBLE }
+                else -> if (!auto) say("No encontré un video en esta página")
             }
         }
     }
@@ -665,18 +742,28 @@ class WebActivity : Activity() {
     }
 
     // Lista de los servidores que cargó la página; sirve para sumar los de publicidad a la lista de bloqueo.
+    private fun yn(b: Boolean) = if (b) "Sí" else "No"
     private fun showHosts() {
+        val items = arrayOf("Limpieza de carteles: " + yn(cleanOn), "Auto-maximizar video: " + yn(autoMax), "Búsqueda automática: " + yn(autoSearch),
+            "Pausa con 2 toques en esta página: " + yn(pause2), "Ver servidores de esta página…")
+        AlertDialog.Builder(this).setTitle("Dominios y opciones").setItems(items) { _, w ->
+            when (w) {
+                0 -> { cleanOn = !cleanOn; opts.edit().putBoolean("clean", cleanOn).apply(); say(if (cleanOn) "Limpieza encendida" else "Limpieza apagada: recargo la página"); web.reload() }
+                1 -> { autoMax = !autoMax; opts.edit().putBoolean("amax", autoMax).apply(); say("Auto-maximizar: " + yn(autoMax)) }
+                2 -> { autoSearch = !autoSearch; opts.edit().putBoolean("asearch", autoSearch).apply(); say("Búsqueda automática: " + yn(autoSearch)) }
+                3 -> { pause2 = !pause2; opts.edit().putBoolean("p2_" + WebUtil.host(siteUrl), pause2).apply(); say("Pausa con 2 toques en " + WebUtil.host(siteUrl) + ": " + yn(pause2)) }
+                else -> showServers()
+            }
+        }.setNegativeButton("Cerrar", null).show()
+    }
+
+    // Lista de los servidores que cargó la página; sirve para sumar los de publicidad a la lista de bloqueo.
+    private fun showServers() {
         val txt = seen.entries.sortedBy { it.key }.joinToString("\n") { (if (it.value) "[bloqueado] " else "") + it.key }
         web.evaluateJavascript(AdBlock.FRAMES_JS) { r ->
             val fr = try { org.json.JSONArray("[" + (r ?: "\"\"") + "]").getString(0) } catch (e: Exception) { "" }
             val msg = (if (txt.isBlank()) "Todavía no cargó nada." else txt) + "\n\nMARCOS DE LA PÁGINA:\n" + (if (fr.isBlank()) "(ninguno)" else fr)
-            AlertDialog.Builder(this).setTitle("Servidores de esta página").setMessage(msg)
-                .setPositiveButton("Cerrar", null)
-                .setNeutralButton("Limpieza: " + (if (cleanOn) "Sí" else "No")) { _, _ ->
-                    cleanOn = !cleanOn
-                    say(if (cleanOn) "Limpieza de carteles encendida" else "Limpieza de carteles apagada: recargo la página")
-                    web.reload()
-                }.show()
+            AlertDialog.Builder(this).setTitle("Servidores de esta página").setMessage(msg).setPositiveButton("Cerrar", null).show()
         }
     }
 

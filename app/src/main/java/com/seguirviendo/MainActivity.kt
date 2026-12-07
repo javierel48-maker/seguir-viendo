@@ -102,6 +102,8 @@ class MainActivity : Activity() {
         }
         btnSearch = Button(this).apply { text = "Buscar en Stremio" }; neon(btnSearch, magenta)
         btnAdd = Button(this).apply { text = "Agregar manual" }; neon(btnAdd, sky)
+        val btnWeb = Button(this).apply { text = "Navegador" }; neon(btnWeb, sky)
+        btnWeb.setOnClickListener { openBrowserPicker() }
         btnMore = Button(this).apply { text = "Más…" }; neon(btnMore, orange)
         btnSearch.setOnClickListener { Sync.openStremioSearch(this) }
         btnAdd.setOnClickListener { startAdd() }
@@ -116,6 +118,7 @@ class MainActivity : Activity() {
         }
         header.addView(btnSearch, LinearLayout.LayoutParams(WC, WC).apply { rightMargin = dp(10) })
         header.addView(btnAdd, LinearLayout.LayoutParams(WC, WC).apply { rightMargin = dp(10) })
+        header.addView(btnWeb, LinearLayout.LayoutParams(WC, WC).apply { rightMargin = dp(10) })
         header.addView(btnMore)
 
         shelf = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; setPadding(dp(18), 0, dp(18), dp(10)) }
@@ -618,10 +621,11 @@ class MainActivity : Activity() {
         thread {
             val b = Backup.find(applicationContext)
             val cur = Store(this).manual().length()
+            val webs = Store(this).webSites().length(); val wat = Store(this).watchedAll().length()
             runOnUiThread {
                 val msg = if (b == null) "No encontré ningún backup en Descargas (${Backup.NAME}). Se crea solo al abrir la app o al agregar algo a mano."
-                else "Último backup: ${Backup.fmt(b.ts)}\nTítulos a mano guardados: ${b.count}\nTítulos a mano en la estantería: $cur\n\n" +
-                    (if (b.count == cur) "Todo bien: el backup está al día." else "No coinciden: tocá \"Guardar ahora\".")
+                else "Último backup: ${Backup.fmt(b.ts)}\nTítulos a mano: ${b.count} (en la estantería: $cur)\nPáginas web permitidas: ${b.webs.length()} (en la app: $webs)\nCajas movidas de lugar: ${b.moved.length()}\nCajas ocultas: ${b.hidden.length()}\nSeries con capítulos vistos: ${b.watched.length()} (en la app: $wat)\n\n" +
+                    (if (b.count == cur && b.webs.length() == webs && b.watched.length() == wat) "Todo bien: el backup está al día." else "No coinciden: tocá \"Guardar ahora\".")
                 AlertDialog.Builder(this).setTitle("Verificar backup").setMessage(msg)
                     .setPositiveButton("Guardar ahora") { _, _ ->
                         thread { val r = Backup.save(applicationContext, false, true); runOnUiThread { toast(r) } }
@@ -753,6 +757,33 @@ class MainActivity : Activity() {
             if (i == urls.size) addSite({ u -> addManual(hit, "web:" + WebUtil.host(u), "Web", u) }) { }
             else addManual(hit, "web:" + WebUtil.host(urls[i]), "Web", urls[i])
         }.setNegativeButton("Cancelar", null).show()
+    }
+
+    // Botón "Navegador" de la estantería: elegís una página permitida (o una temporal) y navegás sin entrar a una caja.
+    private fun openBrowserPicker() {
+        val st = Store(this)
+        val a = st.webSites()
+        val urls = ArrayList<String>(); val labels = ArrayList<String>()
+        for (i in 0 until a.length()) { urls.add(a.getString(i)); labels.add(WebUtil.host(a.getString(i))) }
+        for (k in st.tempSites().keys()) { urls.add(k); labels.add(WebUtil.host(k) + " (temporal)") }
+        val opts = (labels + "+ Agregar otra página…").toTypedArray()
+        AlertDialog.Builder(this).setTitle("Navegador: ¿qué página?").setItems(opts) { _, i ->
+            if (i == urls.size) addSiteAsk() else startActivity(Intent(this, WebActivity::class.java).putExtra("site", urls[i]))
+        }.setNegativeButton("Cancelar", null).show()
+    }
+
+    // Página nueva: se abre ya, y elegís si queda solo por ahora (7 días) o definitiva.
+    private fun addSiteAsk() {
+        val et = EditText(this).apply { hint = "ejemplo: pagina.com"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
+        AlertDialog.Builder(this).setTitle("Dirección de la página").setView(et)
+            .setPositiveButton("Siguiente") { _, _ ->
+                val u = WebUtil.norm(et.text.toString())
+                if (u == null) { Toast.makeText(this, "Esa dirección no parece válida", Toast.LENGTH_LONG).show(); return@setPositiveButton }
+                AlertDialog.Builder(this).setTitle(WebUtil.host(u)).setMessage("¿Agregarla solo por ahora (7 días, no entra en el backup) o definitiva?")
+                    .setPositiveButton("Solo por ahora") { _, _ -> Store(this).addTempSite(u); startActivity(Intent(this, WebActivity::class.java).putExtra("site", u)) }
+                    .setNeutralButton("Definitiva") { _, _ -> Store(this).addWebSite(u); startActivity(Intent(this, WebActivity::class.java).putExtra("site", u)) }
+                    .setNegativeButton("Cancelar", null).show()
+            }.setNegativeButton("Cancelar", null).show()
     }
 
     private fun manageSites() {

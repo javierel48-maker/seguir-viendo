@@ -48,7 +48,7 @@ object AdBlock {
         "405kk.com", "484r.com", "audinifer.com", "bblaa.com", "huntrexus.com", "inkvm.com", "arctiumplunger.com",
         "llvpn.com", "luugy.com", "vibuxer.com",
         // v34: cartel flotante de ELTIOPELIS en animados y servidores de nombres raros
-        "mosevura.com", "beraymoonway.com", "morencius.com", "ecommercesolution.sbs", "fernflavius.cyou"
+        "mosevura.com", "beraymoonway.com", "ecommercesolution.sbs", "fernflavius.cyou"
     )
 
     // Partes de la dirección que casi siempre son publicidad.
@@ -101,8 +101,10 @@ return h+u.pathname.replace(/\/+$/,'').toLowerCase();}catch(e){return '';}}
 function shape(k){if(k.indexOf('ok:')===0)return 'ok';var i=k.indexOf('/');var h=k.slice(0,i),p=k.slice(i+1).split('/');return h+'/'+p[0]+'#'+p.length;}
 var set={},sh={};W.forEach(function(k){set[k]=1;sh[shape(k)]=1;});
 var as=document.querySelectorAll('a[href]'),cand=[],idx={},lastW=-1;
-for(var i=0;i<as.length;i++){var a=as[i],k=key(a);if(!k||!sh[shape(k)])continue;
-if(set[k]){a.style.setProperty('opacity','0.4','important');if(!a.getAttribute('data-svw')){a.setAttribute('data-svw','1');a.insertAdjacentHTML('afterbegin','<b style="color:#3f3;background:#000;padding:0 4px;margin-right:4px;border-radius:3px">\u2713</b>');}}
+for(var i=0;i<as.length;i++){var a=as[i],k=key(a);if(!k)continue;
+if(!set[k]&&a.getAttribute('data-svw')){a.style.removeProperty('opacity');var bb=a.querySelector('b[data-svb]');if(bb)bb.remove();a.removeAttribute('data-svw');}
+if(!sh[shape(k)])continue;
+if(set[k]){a.style.setProperty('opacity','0.4','important');if(!a.getAttribute('data-svw')){a.setAttribute('data-svw','1');a.insertAdjacentHTML('afterbegin','<b data-svb="1" style="color:#3f3;background:#000;padding:0 4px;margin-right:4px;border-radius:3px">\u2713</b>');}}
 if(idx[k]===undefined){idx[k]=cand.length;cand.push({a:a,k:k});if(set[k])lastW=cand.length-1;}}
 if(!cand.length)return '';
 var t=null;for(var j=lastW+1;j<cand.length;j++){if(!set[cand[j].k]){t=cand[j];break;}}
