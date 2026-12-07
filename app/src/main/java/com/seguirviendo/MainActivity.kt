@@ -553,7 +553,7 @@ class MainActivity : Activity() {
         val shown = pend.take(150)
         val names = shown.map { "T${it.season} E${it.number}" + (if (it.title.isNotBlank()) " · ${it.title}" else "") }.toTypedArray()
         val checked = BooleanArray(shown.size)
-        val dlg = AlertDialog.Builder(this).setTitle("Sin ver en Trakt: ${pend.size}")
+        val dlg = AlertDialog.Builder(this).setTitle("Sin ver en Trakt: ${pend.size}" + (if (e.left >= 0) " (la estantería dice ${e.left})" else ""))
             .setMultiChoiceItems(names, checked) { _, i, on -> checked[i] = on }
             .setPositiveButton("Marcar elegidos") { _, _ ->
                 val sel = shown.filterIndexed { i, _ -> checked[i] }

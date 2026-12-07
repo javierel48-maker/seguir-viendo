@@ -90,7 +90,7 @@ class WebActivity : Activity() {
         super.onCreate(b)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         opts = getSharedPreferences("webopt", 0)
-        cleanOn = opts.getBoolean("clean", true); autoMax = opts.getBoolean("amax", true); autoSearch = opts.getBoolean("asearch", true)
+        cleanOn = opts.getBoolean("clean", true); autoSearch = opts.getBoolean("asearch", true)
         itemId = intent.getStringExtra("i") ?: ""
         freeMode = itemId.isBlank()
         val s = Store(this)
@@ -101,6 +101,7 @@ class WebActivity : Activity() {
         itemName = item?.optString("name") ?: ""
         pendingSearch = itemName.isNotBlank() && autoSearch
         pause2 = opts.getBoolean("p2_" + WebUtil.host(siteUrl), false)
+        autoMax = opts.getBoolean("amax_" + WebUtil.host(siteUrl), false)
         seriesUrl = item?.optString("wurl") ?: ""
         // Enlace guardado AUTOMÁTICAMENTE que no parece de esta serie: se ignora y se busca por nombre (el marcado a mano siempre se respeta).
         if (item?.optBoolean("wauto") == true && seriesUrl.isNotBlank() && nameTokens().isNotEmpty() && !pathHasName(seriesUrl)) { seriesUrl = ""; staleLink = true }
@@ -230,11 +231,14 @@ class WebActivity : Activity() {
             }
 
             override fun onPageFinished(v: WebView, url: String?) {
-                if (cleanOn) v.evaluateJavascript(AdBlock.CLEAN_JS, null); v.evaluateJavascript(AdBlock.FS_JS, null); v.evaluateJavascript(AdBlock.OBS_JS, null)
                 val uh = try { android.net.Uri.parse(url ?: "").host ?: "" } catch (e: Exception) { "" }
+                val up = try { android.net.Uri.parse(url ?: "").path ?: "" } catch (e: Exception) { "" }
+                // En las listas y el login de OK.ru no se limpia nada solo (escondía el menú de tres rayas); en el reproductor sí.
+                val okList = videoHost(uh) && !up.contains("videoembed")
+                if (cleanOn && !okList) v.evaluateJavascript(AdBlock.CLEAN_JS, null); v.evaluateJavascript(AdBlock.FS_JS, null); if (!okList) v.evaluateJavascript(AdBlock.OBS_JS, null)
                 if (videoHost(uh)) { unmuteUntil = SystemClock.uptimeMillis() + 12000; ui.removeCallbacks(unmuter); ui.post(unmuter) }
-                ui.postDelayed({ if (ready && cleanOn) web.evaluateJavascript(AdBlock.BANNER_JS, null) }, 2500)
-                ui.postDelayed({ if (ready && cleanOn) web.evaluateJavascript(AdBlock.BANNER_JS, null) }, 6000)
+                ui.postDelayed({ if (ready && cleanOn && !okList) web.evaluateJavascript(AdBlock.BANNER_JS, null) }, 2500)
+                ui.postDelayed({ if (ready && cleanOn && !okList) web.evaluateJavascript(AdBlock.BANNER_JS, null) }, 6000)
                 checkEpisodePage(url)
                 scheduleMark()
                 scheduleAutoMax(url)
@@ -744,12 +748,12 @@ class WebActivity : Activity() {
     // Lista de los servidores que cargó la página; sirve para sumar los de publicidad a la lista de bloqueo.
     private fun yn(b: Boolean) = if (b) "Sí" else "No"
     private fun showHosts() {
-        val items = arrayOf("Limpieza de carteles: " + yn(cleanOn), "Auto-maximizar video: " + yn(autoMax), "Búsqueda automática: " + yn(autoSearch),
+        val items = arrayOf("Limpieza de carteles: " + yn(cleanOn), "Auto-maximizar en esta página: " + yn(autoMax), "Búsqueda automática: " + yn(autoSearch),
             "Pausa con 2 toques en esta página: " + yn(pause2), "Ver servidores de esta página…")
         AlertDialog.Builder(this).setTitle("Dominios y opciones").setItems(items) { _, w ->
             when (w) {
                 0 -> { cleanOn = !cleanOn; opts.edit().putBoolean("clean", cleanOn).apply(); say(if (cleanOn) "Limpieza encendida" else "Limpieza apagada: recargo la página"); web.reload() }
-                1 -> { autoMax = !autoMax; opts.edit().putBoolean("amax", autoMax).apply(); say("Auto-maximizar: " + yn(autoMax)) }
+                1 -> { autoMax = !autoMax; opts.edit().putBoolean("amax_" + WebUtil.host(siteUrl), autoMax).apply(); say("Auto-maximizar en " + WebUtil.host(siteUrl) + ": " + yn(autoMax)) }
                 2 -> { autoSearch = !autoSearch; opts.edit().putBoolean("asearch", autoSearch).apply(); say("Búsqueda automática: " + yn(autoSearch)) }
                 3 -> { pause2 = !pause2; opts.edit().putBoolean("p2_" + WebUtil.host(siteUrl), pause2).apply(); say("Pausa con 2 toques en " + WebUtil.host(siteUrl) + ": " + yn(pause2)) }
                 else -> showServers()
