@@ -704,6 +704,13 @@ class WebActivity : Activity() {
     override fun onUserLeaveHint() { finish() }
 
     private fun toggleMax(auto: Boolean = false) {
+        // Reproductor de OK.ru (la página ya ES el video a pantalla completa): no se toca el video, solo se esconden/muestran la barra y el cursor.
+        val cu = web.url ?: ""
+        if (videoHost(WebUtil.host(cu)) && (try { android.net.Uri.parse(cu).path ?: "" } catch (e: Exception) { "" }).contains("videoembed")) {
+            if (maxed) { maxed = false; bar.visibility = View.VISIBLE; cursor.visibility = View.VISIBLE }
+            else { maxed = true; bar.visibility = View.GONE; if (!auto) say("Pantalla completa. Doble OK para volver"); scheduleHide() }
+            return
+        }
         web.evaluateJavascript(AdBlock.MAX_JS) { r ->
             when ((r ?: "").replace("\"", "")) {
                 "on" -> { maxed = true; bar.visibility = View.GONE; say("Maximizado. Atrás para volver"); if (cleanOn) web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null); startCleaner(); scheduleHide() }
