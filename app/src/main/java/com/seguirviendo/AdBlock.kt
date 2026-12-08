@@ -46,7 +46,7 @@ object AdBlock {
         "shein.com", "sheingsp.com", "ltwebstatic.com", "dotfashion.cn", "shop-mora.com", "tiktokcdn.com", "apitd.net",
         "srmdata-us.com", "facebook.net", "facebook.com", "ecs.us-west-2.on.aws",
         "405kk.com", "484r.com", "audinifer.com", "bblaa.com", "huntrexus.com", "inkvm.com", "arctiumplunger.com",
-        "llvpn.com", "luugy.com", "vibuxer.com",
+        "llvpn.com", "luugy.com",
         // v34: cartel flotante de ELTIOPELIS en animados y servidores de nombres raros
         "mosevura.com", "beraymoonway.com", "ecommercesolution.sbs", "fernflavius.cyou"
     )

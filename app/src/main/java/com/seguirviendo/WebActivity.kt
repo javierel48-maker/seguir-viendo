@@ -420,8 +420,8 @@ class WebActivity : Activity() {
             if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) {
                 scheduleHide()
                 val now = SystemClock.uptimeMillis()
-                if (maxed) {
-                    // Maximizado: un OK = pausa/play (con una pequeña espera), doble OK = volver a lo normal
+                if (maxed || full != null) {
+                    // Maximizado (o pantalla completa propia del video): un OK = pausa/play (con una pequeña espera), doble OK = volver a lo normal
                     if (now - lastOk < 500 && pendingPause != null) {
                         pendingPause?.let { ui.removeCallbacks(it) }; pendingPause = null
                         toggleMax(); lastOk = 0L
@@ -501,6 +501,7 @@ class WebActivity : Activity() {
 
     // Pausa/Play: primero con el video de la página; si no se alcanza (video dentro de otro marco), toca el centro de la pantalla.
     private fun togglePause() {
+        if (full != null) { tapAt(root.width / 2f, root.height / 2f); return }   // pantalla completa propia del video (OK.ru)
         if (pseudo) {   // reproductor de OK.ru en pantalla completa: un toque en el medio (muestra controles y pausa/reanuda)
             val loc = IntArray(2); web.getLocationOnScreen(loc)
             val rl = IntArray(2); root.getLocationOnScreen(rl)
@@ -738,6 +739,7 @@ class WebActivity : Activity() {
     override fun onUserLeaveHint() { finish() }
 
     private fun toggleMax(auto: Boolean = false) {
+        if (full != null) { hideFull(); return }   // doble OK cierra la pantalla completa propia del video
         // Reproductor de OK.ru (la página ya ES el video a pantalla completa): no se toca el video, solo se esconden/muestran la barra y el cursor.
         if (pseudo) { pseudo = false; maxed = false; bar.visibility = View.VISIBLE; cursor.visibility = View.VISIBLE; scheduleHide(); return }
         val cu = web.url ?: ""
