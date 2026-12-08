@@ -144,6 +144,8 @@ if(best.tagName==='A'&&h&&h!=='#'&&h.indexOf('javascript')!==0)return 'H:'+best.
 best.click();return 'C';})(__D__)
 """
     fun navJs(dir: Int) = NAV_JS.replace("__D__", dir.toString())
+    // Igual, pero sin hacer clic: solo devuelve el enlace del capítulo (o "0").
+    fun navJsDry(dir: Int) = navJs(dir).replace("best.click();return 'C';", "return '0';")
 
     // Marcos (iframes) de la página: para saber por qué un reproductor queda en negro.
     const val FRAMES_JS = "(function(){var o=[];document.querySelectorAll('iframe').forEach(function(f){var r=f.getBoundingClientRect(),cs=getComputedStyle(f);var hid=cs.display==='none'||cs.visibility==='hidden'||r.width<2;o.push((f.src||f.getAttribute('data-src')||'(sin direccion)').slice(0,70)+' ['+Math.round(r.width)+'x'+Math.round(r.height)+(hid?' OCULTO':'')+']');});return o.join('\\n');})()"

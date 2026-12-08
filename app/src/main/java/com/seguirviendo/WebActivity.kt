@@ -74,6 +74,8 @@ class WebActivity : Activity() {
     private var pause2 = false
     private var maxTried = false
     private var markedOnce = false
+    private var pseudo = false
+    private var noFsUntil = 0L
     private var btnConfirm: Button? = null
     private lateinit var opts: android.content.SharedPreferences
     private var hideCur: Runnable? = null
@@ -114,7 +116,8 @@ class WebActivity : Activity() {
         updateTempBtn()
         ready = true
         if (staleLink) say("El enlace guardado no parecía de esta serie: la busco por nombre")
-        web.loadUrl(if (seriesUrl.isNotBlank()) seriesUrl else siteUrl)   // si ya marcaste la serie, abre directo ahí
+        val okVid = seriesUrl.isNotBlank() && videoHost(WebUtil.host(seriesUrl)) && Regex("/video(embed)?/\\d+").containsMatchIn(seriesUrl)
+        web.loadUrl(if (seriesUrl.isNotBlank() && !okVid) seriesUrl else siteUrl)   // si ya marcaste la serie, abre directo ahí
     }
 
     private fun button(text: String, sub: String, color: Int, act: () -> Unit): Button {
@@ -226,7 +229,7 @@ class WebActivity : Activity() {
             }
 
             override fun onPageStarted(v: WebView, url: String?, icon: Bitmap?) {
-                cursorPlaced = false; maxTried = false
+                cursorPlaced = false; maxTried = false; pseudo = false
                 if (maxed) { maxed = false; bar.visibility = View.VISIBLE; cursor.visibility = View.VISIBLE }
             }
 
@@ -242,6 +245,7 @@ class WebActivity : Activity() {
                 checkEpisodePage(url)
                 scheduleMark()
                 scheduleAutoMax(url)
+                cursor.visibility = View.VISIBLE; scheduleHide()
                 if (pendingSearch) {
                     pendingSearch = false
                     // Si no hay enlace marcado, o el enlace marcado terminó en la página de inicio: busca el título en el buscador de la página
@@ -272,7 +276,7 @@ class WebActivity : Activity() {
                 return true
             }
             override fun onShowCustomView(view: View, cb: CustomViewCallback) {
-                if (full != null) { cb.onCustomViewHidden(); return }
+                if (full != null || SystemClock.uptimeMillis() < noFsUntil) { cb.onCustomViewHidden(); return }
                 full = view; fullCb = cb
                 content.visibility = View.GONE
                 root.addView(view, FrameLayout.LayoutParams(MP, MP))
@@ -374,7 +378,8 @@ class WebActivity : Activity() {
     }
 
     private fun hideFull() {
-        val v = full ?: return
+        noFsUntil = SystemClock.uptimeMillis() + 4000   // corta el bucle: OK.ru vuelve a pedir pantalla completa apenas la cerrás
+        val v = full ?: run { content.visibility = View.VISIBLE; return }
         full = null
         root.removeView(v)
         content.visibility = View.VISIBLE
@@ -404,7 +409,7 @@ class WebActivity : Activity() {
         if (!ready) return super.dispatchKeyEvent(ev)
         val k = ev.keyCode
         if (k == KeyEvent.KEYCODE_BACK) {
-            if (ev.action == KeyEvent.ACTION_UP) { if (full != null) hideFull() else if (maxed) { if (cleanOn) web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null); toggleMax() } else if (web.canGoBack()) web.goBack() else finish() }
+            if (ev.action == KeyEvent.ACTION_UP) { if (full != null) hideFull() else if (maxed) { if (cleanOn && !pseudo) web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null); toggleMax() } else if (web.canGoBack()) web.goBack() else finish() }
             return true
         }
         if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) {
@@ -413,6 +418,7 @@ class WebActivity : Activity() {
         }
         if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) {
+                scheduleHide()
                 val now = SystemClock.uptimeMillis()
                 if (maxed) {
                     // Maximizado: un OK = pausa/play (con una pequeña espera), doble OK = volver a lo normal
@@ -463,8 +469,7 @@ class WebActivity : Activity() {
     // Con el video maximizado el cursor se esconde a los 3 segundos y reaparece al mover las flechas.
     private fun scheduleHide() {
         hideCur?.let { ui.removeCallbacks(it) }
-        if (!maxed) return
-        val r = Runnable { if (maxed) cursor.visibility = View.INVISIBLE }
+        val r = Runnable { cursor.visibility = View.INVISIBLE }
         hideCur = r; ui.postDelayed(r, 3000)
     }
 
@@ -496,6 +501,12 @@ class WebActivity : Activity() {
 
     // Pausa/Play: primero con el video de la página; si no se alcanza (video dentro de otro marco), toca el centro de la pantalla.
     private fun togglePause() {
+        if (pseudo) {   // reproductor de OK.ru en pantalla completa: un toque en el medio (muestra controles y pausa/reanuda)
+            val loc = IntArray(2); web.getLocationOnScreen(loc)
+            val rl = IntArray(2); root.getLocationOnScreen(rl)
+            tapAt((loc[0] - rl[0]) + web.width / 2f, (loc[1] - rl[1]) + web.height / 2f)
+            return
+        }
         web.evaluateJavascript(AdBlock.PAUSE_JS) { r ->
             if ((r ?: "0").replace("\"", "") != "1") {
                 val loc = IntArray(2); web.getLocationOnScreen(loc)
@@ -509,7 +520,7 @@ class WebActivity : Activity() {
 
     // Palabras del nombre de la serie (sin acentos), para comprobar que un enlace es de la misma serie.
     private fun nameTokens(): List<String> {
-        val n = java.text.Normalizer.normalize(itemName.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+        val n = java.text.Normalizer.normalize((itemName + " " + (if (itemId.isBlank()) "" else (Store(this).esTitle(itemId) ?: ""))).lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
         val stop = setOf("the", "los", "las", "del", "and", "una", "uno", "con", "por", "para", "que")
         return n.split(Regex("[^a-z0-9]+")).filter { it.length >= 3 && it !in stop }
     }
@@ -559,6 +570,7 @@ class WebActivity : Activity() {
         if (st.isWatched(itemId, key)) { st.removeWatched(itemId, key); say("Quité la marca de visto aquí (en Trakt no se desmarca desde la app)"); runMark(); return }
         st.addWatched(itemId, key)
         say("Capítulo marcado como visto")
+        saveNextLink()
         askTrakt()
     }
 
@@ -594,6 +606,28 @@ class WebActivity : Activity() {
                         } }.setNegativeButton("No", null).show()
                 }
             } catch (x: Exception) { runOnUiThread { say("No pude hablar con Trakt: " + (x.message ?: "")) } }
+        }
+    }
+
+    // Al marcar Visto, la caja queda lista para abrir en el capítulo SIGUIENTE (sin moverte de acá). Si no hay botón siguiente, queda en este.
+    private fun saveNextLink() {
+        val cur = web.url ?: return
+        val ch = WebUtil.strip(WebUtil.host(cur))
+        if (!cur.startsWith("https://") || videoHost(ch) || ch != WebUtil.strip(WebUtil.host(siteUrl))) return
+        val cp = try { android.net.Uri.parse(cur).path ?: "" } catch (e: Exception) { "" }
+        if (cp.length <= 1) return
+        web.evaluateJavascript(AdBlock.navJsDry(1)) { r ->
+            val v = try { JSONArray("[" + (r ?: "\"0\"") + "]").getString(0) } catch (e: Exception) { "0" }
+            var t = cur
+            if (v.startsWith("H:")) {
+                val n = v.substring(2)
+                val np = try { android.net.Uri.parse(n).path ?: "" } catch (e: Exception) { "" }
+                val sameHost = WebUtil.strip(WebUtil.host(n)) == ch
+                val otherSeries = nameTokens().isNotEmpty() && pathHasName(cur) && !pathHasName(n)
+                if (n.startsWith("https://") && sameHost && np.length > 1 && !otherSeries) t = n
+            }
+            Store(this).setWebLink(itemId, t); seriesUrl = t; serieStyle(true)
+            say(if (t != cur) "La caja abrirá en el capítulo siguiente" else "La caja abrirá en este capítulo")
         }
     }
 
@@ -705,10 +739,11 @@ class WebActivity : Activity() {
 
     private fun toggleMax(auto: Boolean = false) {
         // Reproductor de OK.ru (la página ya ES el video a pantalla completa): no se toca el video, solo se esconden/muestran la barra y el cursor.
+        if (pseudo) { pseudo = false; maxed = false; bar.visibility = View.VISIBLE; cursor.visibility = View.VISIBLE; scheduleHide(); return }
         val cu = web.url ?: ""
-        if (videoHost(WebUtil.host(cu)) && (try { android.net.Uri.parse(cu).path ?: "" } catch (e: Exception) { "" }).contains("videoembed")) {
-            if (maxed) { maxed = false; bar.visibility = View.VISIBLE; cursor.visibility = View.VISIBLE }
-            else { maxed = true; bar.visibility = View.GONE; if (!auto) say("Pantalla completa. Doble OK para volver"); scheduleHide() }
+        if (videoHost(WebUtil.host(cu)) && (try { android.net.Uri.parse(cu).path ?: "" } catch (e: Exception) { "" }).contains("video")) {
+            pseudo = true; maxed = true; bar.visibility = View.GONE
+            if (!auto) say("Pantalla completa. Doble OK o Atrás para volver"); scheduleHide()
             return
         }
         web.evaluateJavascript(AdBlock.MAX_JS) { r ->
@@ -736,7 +771,7 @@ class WebActivity : Activity() {
     private val cleaner = object : Runnable {
         override fun run() {
             if (!autoClean || !ready) return
-            if (maxed && cleanOn) web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null)
+            if (maxed && cleanOn && !pseudo) web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null)
             ui.postDelayed(this, 3000)
         }
     }
