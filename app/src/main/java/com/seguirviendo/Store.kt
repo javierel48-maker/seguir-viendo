@@ -94,6 +94,30 @@ class Store(private val c: Context) {
         for (i in 0 until a.length()) if (i != idx) n.put(a.getString(i))
         p.edit().putString("ws", n.toString()).apply(); bk()
     }
+    // Mis apps: lista que maneja el usuario. l = nombre, k = palabra para detectarla, v = se ofrece en "¿Dónde la vas a ver?".
+    fun defaultApps(): JSONArray {
+        val a = JSONArray()
+        fun add(l: String, k: String, v: Boolean) { a.put(JSONObject().put("l", l).put("k", k).put("v", v)) }
+        add("Stremio", "stremio", false); add("Netflix", "netflix", true); add("Flow", "flow", true); add("YouTube", "youtube", true)
+        add("Mercado Play", "mercado", true); add("Zoomaníacos", "zoo", true); add("Downloader", "downloader", false)
+        return a
+    }
+    fun myApps(): JSONArray {
+        val a = try { JSONArray(p.getString("ma", null) ?: return defaultApps()) } catch (e: Exception) { return defaultApps() }
+        var hasDl = false
+        for (i in 0 until a.length()) if (a.getJSONObject(i).optString("k") == "downloader") hasDl = true
+        if (!hasDl) a.put(JSONObject().put("l", "Downloader").put("k", "downloader").put("v", false))   // Downloader siempre va
+        return a
+    }
+    fun setMyApps(a: JSONArray) { p.edit().putString("ma", a.toString()).apply(); bk() }
+    fun mergeMyApps(b: JSONArray): Int {
+        val a = myApps(); val have = HashSet<String>()
+        for (i in 0 until a.length()) have.add(a.getJSONObject(i).optString("k"))
+        var n = 0
+        for (i in 0 until b.length()) { val o = b.getJSONObject(i); if (o.optString("k") !in have) { a.put(o); n++ } }
+        if (n > 0) setMyApps(a)
+        return n
+    }
     // Páginas temporales: valen 7 días y no entran en el backup hasta que las confirmás.
     fun tempSites(): JSONObject {
         val o = JSONObject(p.getString("wst", "{}")!!)

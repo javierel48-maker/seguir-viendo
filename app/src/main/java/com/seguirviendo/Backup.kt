@@ -18,8 +18,16 @@ import kotlin.concurrent.thread
 // Se guarda en la carpeta Descargas del aparato, fuera de la memoria privada de la app.
 object Backup {
     const val NAME = "javi-videoclub-backup.json"
-    class Info(val ts: Long, val count: Int, val manual: JSONArray, val webs: JSONArray = JSONArray(), val moved: JSONObject = JSONObject(), val hidden: JSONObject = JSONObject(), val watched: JSONObject = JSONObject()) {
+    class Info(val ts: Long, val count: Int, val manual: JSONArray, val webs: JSONArray = JSONArray(), val moved: JSONObject = JSONObject(), val hidden: JSONObject = JSONObject(), val watched: JSONObject = JSONObject(), val apps: JSONArray = JSONArray(), val doms: JSONObject = JSONObject()) {
         val extrasN: Int get() = webs.length() + moved.length() + hidden.length() + watched.length()
+    }
+
+    // Dominios que desbloqueaste o bloqueaste a mano en cada página (claves ub_/bk_ de las opciones del navegador).
+    fun doms(c: Context): JSONObject {
+        val o = JSONObject()
+        val sp = c.getSharedPreferences("webopt", 0)
+        for ((k, v) in sp.all) if ((k.startsWith("ub_") || k.startsWith("bk_")) && v is Set<*> && v.isNotEmpty()) { val a = JSONArray(); for (x in v) a.put(x.toString()); o.put(k, a) }
+        return o
     }
 
     fun fmt(ts: Long): String = SimpleDateFormat("d/M/yyyy HH:mm", Locale("es", "AR")).format(Date(ts))
@@ -36,7 +44,7 @@ object Backup {
             val j = JSONObject(text)
             if (j.optString("app") != "javi-videoclub") return null
             val a = j.getJSONArray("manual")
-            Info(j.optLong("ts"), a.length(), a, j.optJSONArray("webSites") ?: JSONArray(), j.optJSONObject("moved") ?: JSONObject(), j.optJSONObject("hidden") ?: JSONObject(), j.optJSONObject("watched") ?: JSONObject())
+            Info(j.optLong("ts"), a.length(), a, j.optJSONArray("webSites") ?: JSONArray(), j.optJSONObject("moved") ?: JSONObject(), j.optJSONObject("hidden") ?: JSONObject(), j.optJSONObject("watched") ?: JSONObject(), j.optJSONArray("myApps") ?: JSONArray(), j.optJSONObject("domains") ?: JSONObject())
         } catch (e: Exception) { null }
     }
 
@@ -107,7 +115,7 @@ object Backup {
             val old = find(c)
             if (old != null && (old.count > 0 || old.extrasN > 0) && ((ids(old.manual) - ids(items)).isNotEmpty() || old.extrasN > webs.length() + mv.length() + hd.length() + wt.length())) return "Hay un backup anterior sin restaurar."
         }
-        val sig = items.toString() + webs.toString() + mv.toString() + hd.toString() + wt.toString()
+        val sig = items.toString() + webs.toString() + mv.toString() + hd.toString() + wt.toString() + s.myApps().toString() + doms(c).toString()
         if (!force && s.backupSig == sig && find(c) != null) return "Backup al día."
         val data = build(c)
         return if (write(c, data)) { s.backupSig = sig; "Backup guardado." } else "No pude guardar el backup."
@@ -118,7 +126,7 @@ object Backup {
         val s = Store(c)
         val items = s.manual()
         return JSONObject().put("app", "javi-videoclub").put("version", 1).put("ts", System.currentTimeMillis())
-            .put("count", items.length()).put("manual", items).put("webSites", s.webSites()).put("moved", s.moved()).put("hidden", s.hidden()).put("watched", s.watchedAll()).toString()
+            .put("count", items.length()).put("manual", items).put("webSites", s.webSites()).put("moved", s.moved()).put("hidden", s.hidden()).put("watched", s.watchedAll()).put("myApps", s.myApps()).put("domains", doms(c)).toString()
     }
 
     fun saveAsync(c: Context, allowEmpty: Boolean = false) {
@@ -143,6 +151,13 @@ object Backup {
         val hd = s.hidden()
         for (k in b.hidden.keys()) if (!hd.has(k)) { s.setHiddenRaw(k, b.hidden.getLong(k)); n++ }
         for (k in b.watched.keys()) n += s.mergeWatched(k, b.watched.getJSONArray(k))
+        if (b.apps.length() > 0) n += s.mergeMyApps(b.apps)
+        val sp = c.getSharedPreferences("webopt", 0)
+        for (k in b.doms.keys()) {
+            val cur = HashSet<String>(sp.getStringSet(k, emptySet()) ?: emptySet()); val a = b.doms.getJSONArray(k); val before = cur.size
+            for (i in 0 until a.length()) cur.add(a.getString(i))
+            if (cur.size > before) { sp.edit().putStringSet(k, cur).apply(); n += cur.size - before }
+        }
         return n
     }
 }

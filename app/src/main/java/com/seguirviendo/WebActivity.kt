@@ -51,6 +51,9 @@ class WebActivity : Activity() {
     private var btnSerie: Button? = null
     private var itemId = ""
     private var siteUrl = ""
+    @Volatile private var unb: Set<String> = emptySet()   // dominios que desbloqueaste en esta página
+    @Volatile private var bkd: Set<String> = emptySet()   // dominios que bloqueaste a mano en esta página
+    @Volatile private var domSite = ""
     private var seriesUrl = ""
     private val allowed = HashSet<String>()
     private var cx = 0f
@@ -222,7 +225,7 @@ class WebActivity : Activity() {
 
             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
                 val h = r.url.host ?: ""
-                val bl = AdBlock.blocked(r.url)
+                val bl = blockedNow(r.url)
                 if (h.isNotEmpty() && seen.size < 300) seen[h] = bl || (seen[h] == true)
                 if (bl) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 return null
@@ -503,7 +506,10 @@ class WebActivity : Activity() {
     private fun togglePause() {
         if (full != null) {   // pantalla completa propia del video (OK.ru): primero pausa directa, si no se puede, un toque en el medio
             web.evaluateJavascript(AdBlock.PAUSE_JS) { r ->
-                if ((r ?: "0").replace("\"", "") != "1") tapAt(root.width / 2f, root.height / 2f)
+                if ((r ?: "0").replace("\"", "") != "1") {
+                    tapAt(root.width / 2f, root.height / 2f)
+                    if (pause2) ui.postDelayed({ tapAt(root.width / 2f, root.height / 2f) }, 450)   // si el reproductor con el primer toque solo muestra controles
+                }
             }
             return
         }
@@ -811,12 +817,62 @@ class WebActivity : Activity() {
     }
 
     // Lista de los servidores que cargó la página; sirve para sumar los de publicidad a la lista de bloqueo.
+    private fun loadDom() {
+        val sh = WebUtil.host(siteUrl)
+        if (sh == domSite) return
+        unb = HashSet(opts.getStringSet("ub_$sh", emptySet()) ?: emptySet())
+        bkd = HashSet(opts.getStringSet("bk_$sh", emptySet()) ?: emptySet())
+        domSite = sh
+    }
+    private fun inSet(s: Set<String>, h: String) = s.isNotEmpty() && s.any { h == it || h.endsWith(".$it") }
+    private fun blockedNow(u: android.net.Uri): Boolean {
+        loadDom()
+        val h = (u.host ?: "").lowercase()
+        if (inSet(unb, h)) return false
+        return AdBlock.blocked(u) || inSet(bkd, h)
+    }
+
+    // Lista de los servidores que cargó la página: tocás uno para desbloquearlo o bloquearlo (vale solo para esta página web).
     private fun showServers() {
-        val txt = seen.entries.sortedBy { it.key }.joinToString("\n") { (if (it.value) "[bloqueado] " else "") + it.key }
+        loadDom()
+        val hs = seen.keys.sorted()
+        val labels = hs.map { h ->
+            val b = blockedNow(android.net.Uri.parse("https://$h/"))
+            (if (b) "[bloqueado] " else if (inSet(unb, h)) "[desbloqueado] " else "") + h
+        }.toTypedArray()
+        val b = AlertDialog.Builder(this).setTitle("Servidores de " + WebUtil.host(siteUrl) + " (tocá uno para cambiarlo)")
+            .setNeutralButton("Ver marcos") { _, _ -> showFrames() }.setNegativeButton("Cerrar", null)
+        if (hs.isEmpty()) b.setMessage("Todavía no cargó nada.") else b.setItems(labels) { _, i -> askToggle(hs[i]) }
+        b.show()
+    }
+
+    private fun askToggle(h: String) {
+        val sh = WebUtil.host(siteUrl)
+        if (WebUtil.strip(h) == sh) { say("Esa es la página misma: no se puede bloquear"); return }
+        val blocked = blockedNow(android.net.Uri.parse("https://$h/"))
+        val title = if (blocked) "Desbloquear $h" else "Bloquear $h"
+        val msg = if (blocked) "Vale solo para $sh. Puede traer publicidad. La página se recarga. ¿Desbloquear?" else "Vale solo para $sh. La página se recarga. ¿Bloquear?"
+        AlertDialog.Builder(this).setTitle(title).setMessage(msg)
+            .setPositiveButton(if (blocked) "Desbloquear" else "Bloquear") { _, _ -> toggleDomain(h, blocked) }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun toggleDomain(h: String, wasBlocked: Boolean) {
+        val sh = WebUtil.host(siteUrl)
+        val u = HashSet(unb); val b = HashSet(bkd)
+        if (wasBlocked) { b.remove(h); u.add(h) } else { u.remove(h); b.add(h) }
+        unb = u; bkd = b
+        opts.edit().putStringSet("ub_$sh", HashSet(u)).putStringSet("bk_$sh", HashSet(b)).apply()
+        seen[h] = !wasBlocked
+        Backup.saveAsync(applicationContext)
+        say((if (wasBlocked) "Desbloqueado: " else "Bloqueado: ") + h + ". Recargo la página")
+        web.reload()
+    }
+
+    private fun showFrames() {
         web.evaluateJavascript(AdBlock.FRAMES_JS) { r ->
             val fr = try { org.json.JSONArray("[" + (r ?: "\"\"") + "]").getString(0) } catch (e: Exception) { "" }
-            val msg = (if (txt.isBlank()) "Todavía no cargó nada." else txt) + "\n\nMARCOS DE LA PÁGINA:\n" + (if (fr.isBlank()) "(ninguno)" else fr)
-            AlertDialog.Builder(this).setTitle("Servidores de esta página").setMessage(msg).setPositiveButton("Cerrar", null).show()
+            AlertDialog.Builder(this).setTitle("Marcos de la página").setMessage(if (fr.isBlank()) "(ninguno)" else fr).setPositiveButton("Cerrar", null).show()
         }
     }
 

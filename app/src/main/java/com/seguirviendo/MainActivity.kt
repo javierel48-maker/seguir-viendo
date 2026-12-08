@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import org.json.JSONArray
 import android.widget.*
 import androidx.work.*
 import org.json.JSONObject
@@ -109,9 +110,9 @@ class MainActivity : Activity() {
         btnAdd.setOnClickListener { startAdd() }
         btnMore.setOnClickListener {
             val tr = if (Trakt.connected(Store(this))) "Trakt: conectado (volver a conectar)" else "Conectar Trakt"
-            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Diagnóstico de arranque")) { _, w ->
+            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Mis apps", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Diagnóstico de arranque")) { _, w ->
                 when (w) {
-                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> wifiBackup(); 8 -> recoverHelp()
+                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> myAppsDialog(); 8 -> wifiBackup(); 9 -> recoverHelp()
                     else -> AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(Diag.report(this)).setPositiveButton("Cerrar", null).show()
                 }
             }.show()
@@ -636,9 +637,8 @@ class MainActivity : Activity() {
     // Ayuda para empezar de cero: pasos y apps a instalar (marca las que ya están).
     private fun recoverHelp() {
         val inst = installedApps().map { (it.first + " " + it.second).lowercase() }
-        fun has(k: String) = inst.any { k in it }
-        val apps = listOf("Stremio" to "stremio", "Netflix" to "netflix", "Flow" to "flow", "YouTube" to "youtube", "Zoomaníacos" to "zoo", "Downloader" to "downloader", "X-plore" to "xplore")
-        val list = apps.joinToString("\n") { (if (has(it.second)) "✔ " else "✘ ") + it.first }
+        val ma = Store(this).myApps()
+        val list = (0 until ma.length()).joinToString("\n") { val o = ma.getJSONObject(it); (if (hasApp(o.optString("k"), inst)) "✔ " else "✘ ") + o.optString("l") }
         val msg = "Apps (✔ ya está, ✘ falta instalarla):\n$list\n\nPasos:\n1. Instalá las que falten.\n2. Entrá a Stremio acá para traer tus series.\n3. Más… → Backup por Wi-Fi: subí el archivo desde la compu (o Restaurar backup si está en Descargas).\n4. Volvé a poner las claves de TMDB y Trakt."
         AlertDialog.Builder(this).setTitle("Recuperar desde backup").setMessage(msg)
             .setPositiveButton("Backup por Wi-Fi") { _, _ -> wifiBackup() }.setNeutralButton("Restaurar de Descargas") { _, _ -> restoreBackup() }.setNegativeButton("Cerrar", null).show()
@@ -757,18 +757,61 @@ class MainActivity : Activity() {
             .filter { it.first != packageName }.distinctBy { it.first }
     }
 
+    private fun kwOf(label: String): String {
+        val a = Store(this).myApps()
+        for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.optString("l") == label) return o.optString("k").lowercase() }
+        return ""
+    }
     private fun packageFor(label: String): String {
-        val kw = when (label) { "Netflix" -> "netflix"; "Flow" -> "flow"; "YouTube" -> "youtube"; "Mercado Play" -> "mercado"; "Zoomaníacos" -> "zoo"; else -> return "" }
-        return installedApps().firstOrNull { it.second.lowercase().contains(kw) }?.first ?: ""
+        val kw = kwOf(label)
+        if (kw.isEmpty()) return ""
+        val apps = installedApps()
+        return (apps.firstOrNull { it.second.lowercase().contains(kw) } ?: apps.firstOrNull { it.first.lowercase().contains(kw) })?.first ?: ""
     }
 
-    // Opciones fijas y en este orden; "Otro" no abre ninguna lista.
+    // Opciones de mis apps para ver (en ese orden); luego Navegador web y "Otro" (no abre ninguna lista).
     private fun pickApp(hit: Tmdb.Hit) {
-        val names = arrayOf("Netflix", "Flow", "YouTube", "Mercado Play", "Zoomaníacos", "Navegador web", "Otro")
+        val a = Store(this).myApps(); val ls = ArrayList<String>()
+        for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.optBoolean("v", true)) ls.add(o.optString("l")) }
+        val names = (ls + listOf("Navegador web", "Otro")).toTypedArray()
         AlertDialog.Builder(this).setTitle("¿Dónde la vas a ver?").setItems(names) { _, i ->
             if (names[i] == "Navegador web") pickSite(hit)
             else addManual(hit, if (names[i] == "Otro") "" else packageFor(names[i]), names[i])
         }.setNegativeButton("Salir", null).show()
+    }
+
+    private fun hasApp(k: String, inst: List<String>) = inst.any { k.lowercase() in it }
+
+    // Mis apps: lista que manejás vos. Tocá una para sacarla (Downloader no se puede sacar) o agregá una instalada.
+    private fun myAppsDialog() {
+        val st = Store(this); val a = st.myApps()
+        val inst = installedApps().map { (it.first + " " + it.second).lowercase() }
+        val labels = ArrayList<String>()
+        for (i in 0 until a.length()) { val o = a.getJSONObject(i); labels.add((if (hasApp(o.optString("k"), inst)) "✔ " else "✘ ") + o.optString("l")) }
+        labels.add("+ Agregar una app instalada…")
+        AlertDialog.Builder(this).setTitle("Mis apps (✔ instalada, ✘ falta)").setItems(labels.toTypedArray()) { _, i ->
+            if (i == a.length()) addMyApp()
+            else {
+                val o = a.getJSONObject(i)
+                if (o.optString("k") == "downloader") { toast("Downloader no se puede sacar de la lista"); return@setItems }
+                AlertDialog.Builder(this).setTitle(o.optString("l")).setMessage("¿Sacarla de Mis apps? (No se desinstala nada.)")
+                    .setPositiveButton("Sacar") { _, _ ->
+                        val n = JSONArray(); for (j in 0 until a.length()) if (j != i) n.put(a.getJSONObject(j))
+                        st.setMyApps(n); toast("Saqué " + o.optString("l")); myAppsDialog()
+                    }.setNegativeButton("Cancelar", null).show()
+            }
+        }.setNegativeButton("Cerrar", null).show()
+    }
+
+    private fun addMyApp() {
+        val st = Store(this); val a = st.myApps()
+        val have = HashSet<String>(); for (i in 0 until a.length()) have.add(a.getJSONObject(i).optString("k").lowercase())
+        val cand = installedApps().filter { app -> have.none { k -> k in (app.first + " " + app.second).lowercase() } }.sortedBy { it.second.lowercase() }
+        if (cand.isEmpty()) { toast("No hay más apps instaladas para agregar"); return }
+        AlertDialog.Builder(this).setTitle("Agregar a Mis apps").setItems(cand.map { it.second }.toTypedArray()) { _, i ->
+            a.put(JSONObject().put("l", cand[i].second).put("k", cand[i].first).put("v", true))
+            st.setMyApps(a); toast("Agregué " + cand[i].second + ": ya aparece en ¿Dónde la vas a ver?"); myAppsDialog()
+        }.setNegativeButton("Cancelar", null).show()
     }
 
     // Navegador propio: elegís una de las páginas permitidas (se cargan en Más… → Páginas del navegador web).
