@@ -39,7 +39,7 @@ object AdBlock {
         "dtscout.com", "dtscdn.com", "ero-advertising.com", "creative-serving.com", "syndication.exdynsrv.com", "kerg.net",
         "wpadmngr.com", "wpushorg.com", "ofcdn.com", "bestcontentweb.top", "betterstat.com", "cdn4ads.com", "clksite.com",
         "go.oclasrv.com", "oclasrv.com", "ad-delivery.net", "ad.doubleclick.net", "popunder.net", "pop-under.com",
-        "aarems.org", "aqml.org", "bancadeltempoidea.org", "directyp.org", "show-creative1.com", "show-sb.com",
+        "aqml.org", "bancadeltempoidea.org", "directyp.org", "show-creative1.com", "show-sb.com",
         "storageimagedisplay.com", "cloudpiko.com", "apptracer.ru", "cloudflareinsights.com",
         "trackingclick.net", "clickfuse.com", "linkbucks.com", "adf.ly", "shorte.st", "bc.vc", "ouo.io",
         // v32: Shein (cartel de cupones dentro del reproductor), rastreo y anuncios vistos en "Dominios"

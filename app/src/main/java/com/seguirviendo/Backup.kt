@@ -109,9 +109,16 @@ object Backup {
         }
         val sig = items.toString() + webs.toString() + mv.toString() + hd.toString() + wt.toString()
         if (!force && s.backupSig == sig && find(c) != null) return "Backup al día."
-        val data = JSONObject().put("app", "javi-videoclub").put("version", 1).put("ts", System.currentTimeMillis())
-            .put("count", items.length()).put("manual", items).put("webSites", webs).put("moved", mv).put("hidden", hd).put("watched", wt).toString()
+        val data = build(c)
         return if (write(c, data)) { s.backupSig = sig; "Backup guardado." } else "No pude guardar el backup."
+    }
+
+    // El backup actual como texto (para guardarlo o para compartirlo por Wi-Fi).
+    fun build(c: Context): String {
+        val s = Store(c)
+        val items = s.manual()
+        return JSONObject().put("app", "javi-videoclub").put("version", 1).put("ts", System.currentTimeMillis())
+            .put("count", items.length()).put("manual", items).put("webSites", s.webSites()).put("moved", s.moved()).put("hidden", s.hidden()).put("watched", s.watchedAll()).toString()
     }
 
     fun saveAsync(c: Context, allowEmpty: Boolean = false) {

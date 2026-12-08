@@ -501,7 +501,12 @@ class WebActivity : Activity() {
 
     // Pausa/Play: primero con el video de la página; si no se alcanza (video dentro de otro marco), toca el centro de la pantalla.
     private fun togglePause() {
-        if (full != null) { tapAt(root.width / 2f, root.height / 2f); return }   // pantalla completa propia del video (OK.ru)
+        if (full != null) {   // pantalla completa propia del video (OK.ru): primero pausa directa, si no se puede, un toque en el medio
+            web.evaluateJavascript(AdBlock.PAUSE_JS) { r ->
+                if ((r ?: "0").replace("\"", "") != "1") tapAt(root.width / 2f, root.height / 2f)
+            }
+            return
+        }
         if (pseudo) {   // reproductor de OK.ru en pantalla completa: un toque en el medio (muestra controles y pausa/reanuda)
             val loc = IntArray(2); web.getLocationOnScreen(loc)
             val rl = IntArray(2); root.getLocationOnScreen(rl)

@@ -109,9 +109,9 @@ class MainActivity : Activity() {
         btnAdd.setOnClickListener { startAdd() }
         btnMore.setOnClickListener {
             val tr = if (Trakt.connected(Store(this))) "Trakt: conectado (volver a conectar)" else "Conectar Trakt"
-            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Diagnóstico de arranque")) { _, w ->
+            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Diagnóstico de arranque")) { _, w ->
                 when (w) {
-                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites()
+                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> wifiBackup(); 8 -> recoverHelp()
                     else -> AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(Diag.report(this)).setPositiveButton("Cerrar", null).show()
                 }
             }.show()
@@ -137,6 +137,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; setPadding(dp(30), dp(20), dp(30), dp(20))
             addView(tv("Iniciá sesión en Stremio para ver tus series y películas a medias.", 16f, cream))
             addView(email); addView(pass); addView(go)
+            addView(Button(this@MainActivity).apply { text = "Recuperar desde backup"; setOnClickListener { recoverHelp() } })
         }
 
         info1 = tv("", 20f, cream, false, true); info2 = tv("", 15f, sky, false, true); info3 = tv("", 15f, yellow, true, true)
@@ -617,6 +618,34 @@ class MainActivity : Activity() {
         }
     }
 
+    private var bsrv: BackupServer? = null
+
+    // Página temporal por Wi-Fi para bajar el backup a la compu o subir uno para restaurar.
+    private fun wifiBackup() {
+        bsrv?.stop()
+        val srv = BackupServer(applicationContext) { n -> runOnUiThread { toast(if (n > 0) "Restauré $n cosas" else "No faltaba nada: ya estaba todo"); refreshLocal() } }
+        bsrv = srv
+        if (!srv.start()) { toast("No pude abrir el servidor por Wi-Fi"); return }
+        val u = srv.url()
+        val msg = if (u == null) "No encuentro la dirección Wi-Fi de la tele. Revisá que esté conectada al Wi-Fi."
+        else "En el navegador de la compu (mismo Wi-Fi) escribí:\n\n$u\n\nAhí bajás el backup o subís uno para restaurar. Cuando termines, tocá Cerrar: la página se apaga."
+        AlertDialog.Builder(this).setTitle("Backup por Wi-Fi").setMessage(msg)
+            .setPositiveButton("Cerrar") { _, _ -> srv.stop() }.setOnCancelListener { srv.stop() }.show()
+    }
+
+    // Ayuda para empezar de cero: pasos y apps a instalar (marca las que ya están).
+    private fun recoverHelp() {
+        val inst = installedApps().map { (it.first + " " + it.second).lowercase() }
+        fun has(k: String) = inst.any { k in it }
+        val apps = listOf("Stremio" to "stremio", "Netflix" to "netflix", "Flow" to "flow", "YouTube" to "youtube", "Zoomaníacos" to "zoo", "Downloader" to "downloader", "X-plore" to "xplore")
+        val list = apps.joinToString("\n") { (if (has(it.second)) "✔ " else "✘ ") + it.first }
+        val msg = "Apps (✔ ya está, ✘ falta instalarla):\n$list\n\nPasos:\n1. Instalá las que falten.\n2. Entrá a Stremio acá para traer tus series.\n3. Más… → Backup por Wi-Fi: subí el archivo desde la compu (o Restaurar backup si está en Descargas).\n4. Volvé a poner las claves de TMDB y Trakt."
+        AlertDialog.Builder(this).setTitle("Recuperar desde backup").setMessage(msg)
+            .setPositiveButton("Backup por Wi-Fi") { _, _ -> wifiBackup() }.setNeutralButton("Restaurar de Descargas") { _, _ -> restoreBackup() }.setNegativeButton("Cerrar", null).show()
+    }
+
+    override fun onDestroy() { bsrv?.stop(); super.onDestroy() }
+
     private fun verifyBackup() {
         thread {
             val b = Backup.find(applicationContext)
@@ -640,7 +669,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (b == null) AlertDialog.Builder(this).setTitle("Restaurar backup")
                     .setMessage("No encontré un backup en Descargas. Si lo tenés en otro lado, elegí el archivo.")
-                    .setPositiveButton("Elegir archivo…") { _, _ -> pickBackupFile() }.setNegativeButton("Salir", null).show()
+                    .setPositiveButton("Elegir archivo…") { _, _ -> pickBackupFile() }.setNeutralButton("Recibir por Wi-Fi") { _, _ -> wifiBackup() }.setNegativeButton("Salir", null).show()
                 else confirmRestore(b)
             }
         }
