@@ -463,14 +463,27 @@ class MainActivity : Activity() {
                 var hits = Tmdb.search(key, e.item.name + (if (yr != null) " $yr" else ""))
                 if (hits.isEmpty()) hits = Tmdb.search(key, e.item.name)
                 runOnUiThread {
-                    if (hits.isEmpty()) toast("No encontré esa película o serie en TMDB")
-                    else showHits(hits) { hit ->
+                    if (hits.isEmpty()) { toast("No encontré esa película o serie en TMDB"); return@runOnUiThread }
+                    val low = e.item.name.lowercase().trim()
+                    val same = hits.filter { it.title.lowercase().trim() == low || it.english.lowercase().trim() == low }
+                    val tvWanted = e.item.type == "series"
+                    val sameType = (if (same.isNotEmpty()) same else hits).filter { it.tv == tvWanted }
+                    val byYear = if (yr != null) sameType.filter { it.year == yr } else emptyList()
+                    // La caja ya tiene el título: se elige sola la coincidencia; la lista solo sale si no hay forma de saber cuál es.
+                    val auto = when {
+                        byYear.isNotEmpty() -> byYear[0]
+                        sameType.size == 1 -> sameType[0]
+                        yr == null && same.isNotEmpty() && same.filter { it.tv == tvWanted }.isNotEmpty() -> same.first { it.tv == tvWanted }
+                        else -> null
+                    }
+                    val apply = { hit: Tmdb.Hit ->
                         pickAppFor { pkg, label, site ->
                             Store(this).hide(e.item.id)
                             addManual(hit, pkg, label, site)
                             toast("Ahora se ve en $label (la de Stremio quedó escondida)")
                         }
                     }
+                    if (auto != null) apply(auto) else showHits(hits) { hit -> apply(hit) }
                 }
             } catch (x: Exception) { runOnUiThread { toast("Error: ${x.message}") } }
         }
@@ -526,8 +539,8 @@ class MainActivity : Activity() {
 
     private fun connectTrakt() {
         val s = Store(this)
-        val id = EditText(this).apply { hint = if (s.trClient.isNullOrBlank()) "Client ID de Trakt" else "Client ID (vacío = el mismo)"; setSingleLine() }
-        val sec = EditText(this).apply { hint = if (s.trSecret.isNullOrBlank()) "Client Secret (si tu app no tiene, dejalo vacío)" else "Client Secret (vacío = el mismo)"; setSingleLine() }
+        val id = EditText(this).apply { hint = if (s.trClient.isNullOrBlank()) "Client ID de Trakt" else "Client ID (vacío = el mismo)"; setSingleLine() }.also { okKb(it) }
+        val sec = EditText(this).apply { hint = if (s.trSecret.isNullOrBlank()) "Client Secret (si tu app no tiene, dejalo vacío)" else "Client Secret (vacío = el mismo)"; setSingleLine() }.also { okKb(it) }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(id); addView(sec) }
         AlertDialog.Builder(this).setTitle("Conectar Trakt").setView(box)
             .setPositiveButton("Conectar") { _, _ ->
@@ -741,6 +754,15 @@ class MainActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         val u = data?.data
+        if (req == 78) {
+            val t = if (res == RESULT_OK) data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() else null
+            if (!t.isNullOrBlank()) {
+                voiceTarget?.setText(t); voiceTarget?.setSelection(t.length)
+                toast("Escuché: $t. Tocá Buscar.")
+                voiceDlg?.getButton(DialogInterface.BUTTON_POSITIVE)?.requestFocus()
+            }
+            return
+        }
         if (req == 77 && res == RESULT_OK && u != null) {
             thread {
                 val b = try { Backup.parse(contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText() }) } catch (x: Exception) { null }
@@ -750,8 +772,32 @@ class MainActivity : Activity() {
     }
 
     // ---- Agregar a mano (búsqueda en TMDB por título original / inglés) ----
+    // En la tele, OK dentro de un campo de texto abre el teclado (a veces no lo hacía solo).
+    private fun showKb(et: EditText) {
+        et.requestFocus()
+        try { (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(et, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT) } catch (e: Exception) { }
+    }
+    private fun okKb(et: EditText) {
+        et.setOnKeyListener { _, code, ev ->
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER) { if (ev.action == KeyEvent.ACTION_UP) showKb(et); true } else false
+        }
+    }
+
+    // Voz dentro de nuestro cuadro: el reconocimiento de Google escucha y el texto se escribe en el campo.
+    private var voiceTarget: EditText? = null
+    private var voiceDlg: AlertDialog? = null
+    private fun speak(target: EditText, dlg: AlertDialog) {
+        voiceTarget = target; voiceDlg = dlg
+        try {
+            startActivityForResult(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "es-AR")
+                .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Decí el título"), 78)
+        } catch (e: Exception) { toast("Este aparato no tiene reconocimiento de voz") }
+    }
+
     private fun askKey(then: () -> Unit) {
-        val input = EditText(this).apply { hint = "Clave de TMDB"; inputType = InputType.TYPE_CLASS_TEXT; setSingleLine() }
+        val input = EditText(this).apply { hint = "Clave de TMDB"; inputType = InputType.TYPE_CLASS_TEXT; setSingleLine() }.also { okKb(it) }
         AlertDialog.Builder(this).setTitle("Clave gratuita de TMDB (themoviedb.org → Ajustes → API)").setView(input)
             .setPositiveButton("Guardar") { _, _ -> Store(this).tmdbKey = input.text.toString().trim(); then() }
             .setNegativeButton("Cancelar", null).show()
@@ -774,12 +820,19 @@ class MainActivity : Activity() {
             setSingleLine(); imeOptions = EditorInfo.IME_ACTION_SEARCH
         }
         val dlg = AlertDialog.Builder(this).setTitle("Agregar manual (datos: TMDB)").setView(input)
-            .setPositiveButton("Buscar", null).setNegativeButton("Salir", null).create()
+            .setPositiveButton("Buscar", null).setNeutralButton("Hablar", null).setNegativeButton("Salir", null).create()
+        dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         val go = { dlg.dismiss(); doSearch(key, input.text.toString().trim()) }
-        dlg.setOnShowListener { dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener { go() } }
+        dlg.setOnShowListener {
+            dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener { go() }
+            dlg.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener { speak(input, dlg) }
+            input.postDelayed({ showKb(input) }, 300)   // el teclado se abre solo, con el cursor en el campo
+        }
         input.setOnEditorActionListener { _, _, _ -> go(); true }          // Enter / "Buscar" del teclado
-        input.setOnKeyListener { _, code, ev ->                             // flecha abajo: va siempre a "Buscar"
-            if (code == KeyEvent.KEYCODE_DPAD_DOWN && ev.action == KeyEvent.ACTION_DOWN) { dlg.getButton(DialogInterface.BUTTON_POSITIVE).requestFocus(); true } else false
+        input.setOnKeyListener { _, code, ev ->
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER) { if (ev.action == KeyEvent.ACTION_UP) showKb(input); true }   // OK en el campo abre el teclado
+            else if (code == KeyEvent.KEYCODE_DPAD_DOWN && ev.action == KeyEvent.ACTION_DOWN) { dlg.getButton(DialogInterface.BUTTON_POSITIVE).requestFocus(); true }   // flecha abajo: va siempre a "Buscar"
+            else false
         }
         dlg.show()
     }
@@ -903,7 +956,7 @@ class MainActivity : Activity() {
 
     // Página nueva: se abre ya, y elegís si queda solo por ahora (7 días) o definitiva.
     private fun addSiteAsk() {
-        val et = EditText(this).apply { hint = "ejemplo: pagina.com"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
+        val et = EditText(this).apply { hint = "ejemplo: pagina.com"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }.also { okKb(it) }
         AlertDialog.Builder(this).setTitle("Dirección de la página").setView(et)
             .setPositiveButton("Siguiente") { _, _ ->
                 val u = WebUtil.norm(et.text.toString())
@@ -929,7 +982,7 @@ class MainActivity : Activity() {
     }
 
     private fun addSite(onAdded: ((String) -> Unit)? = null, after: () -> Unit) {
-        val et = EditText(this).apply { hint = "ejemplo: pagina.com"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
+        val et = EditText(this).apply { hint = "ejemplo: pagina.com"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }.also { okKb(it) }
         AlertDialog.Builder(this).setTitle("Dirección de la página").setView(et)
             .setPositiveButton("Agregar") { _, _ ->
                 val u = WebUtil.norm(et.text.toString())
