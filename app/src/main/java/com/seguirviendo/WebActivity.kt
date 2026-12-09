@@ -54,6 +54,7 @@ class WebActivity : Activity() {
     @Volatile private var unb: Set<String> = emptySet()   // dominios que desbloqueaste en esta página
     @Volatile private var bkd: Set<String> = emptySet()   // dominios que bloqueaste a mano en esta página
     @Volatile private var domSite = ""
+    @Volatile private var errShown = false
     private var seriesUrl = ""
     private val allowed = HashSet<String>()
     private var cx = 0f
@@ -231,7 +232,18 @@ class WebActivity : Activity() {
                 return null
             }
 
+            // Aviso claro cuando el reproductor (un marco de la página) no responde: error del servidor y no un bloqueo nuestro.
+            override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, e: WebResourceResponse) {
+                if (r.isForMainFrame || e.statusCode < 400 || errShown) return
+                if (!(r.requestHeaders?.get("Accept") ?: "").contains("text/html")) return
+                if (blockedNow(r.url)) return
+                errShown = true
+                val h = r.url.host ?: ""
+                ui.post { Toast.makeText(this@WebActivity, "El servidor de video no responde ($h: error ${e.statusCode}). No es un bloqueo: probá otro capítulo o más tarde.", Toast.LENGTH_LONG).show() }
+            }
+
             override fun onPageStarted(v: WebView, url: String?, icon: Bitmap?) {
+                errShown = false
                 cursorPlaced = false; maxTried = false; pseudo = false
                 if (maxed) { maxed = false; bar.visibility = View.VISIBLE; cursor.visibility = View.VISIBLE }
             }
@@ -872,7 +884,14 @@ class WebActivity : Activity() {
     private fun showFrames() {
         web.evaluateJavascript(AdBlock.FRAMES_JS) { r ->
             val fr = try { org.json.JSONArray("[" + (r ?: "\"\"") + "]").getString(0) } catch (e: Exception) { "" }
-            AlertDialog.Builder(this).setTitle("Marcos de la página").setMessage(if (fr.isBlank()) "(ninguno)" else fr).setPositiveButton("Cerrar", null).show()
+            val lines = fr.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            val b = AlertDialog.Builder(this).setTitle("Marcos de la página (tocá uno para ver su dominio)").setPositiveButton("Cerrar", null)
+            if (lines.isEmpty()) b.setMessage("(ninguno)")
+            else b.setItems(lines.toTypedArray()) { _, i ->
+                val h = try { android.net.Uri.parse(lines[i].substringBefore(" ")).host ?: "" } catch (e: Exception) { "" }
+                if (h.isBlank()) say("Ese marco no tiene dominio: no hay nada para desbloquear") else askToggle(h)
+            }
+            b.show()
         }
     }
 

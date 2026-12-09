@@ -77,6 +77,16 @@ class Store(private val c: Context) {
         for (i in 0 until a.length()) if (a.getJSONObject(i).getString("id") != o.getString("id")) n.put(a.getJSONObject(i))
         n.put(o); saveManual(n)
     }
+    fun setManualApp(id: String, pkg: String, label: String, site: String) {
+        val a = manual()
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            if (o.getString("id") != id) continue
+            o.put("pkg", pkg).put("label", label)
+            if (site.isNotBlank()) o.put("wsite", site) else { o.remove("wsite"); o.remove("wurl"); o.remove("wauto") }
+        }
+        saveManual(a)
+    }
     fun removeManual(id: String) {
         val a = manual(); val n = JSONArray()
         for (i in 0 until a.length()) if (a.getJSONObject(i).getString("id") != id) n.put(a.getJSONObject(i))

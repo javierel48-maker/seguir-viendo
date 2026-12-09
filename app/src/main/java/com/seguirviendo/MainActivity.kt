@@ -192,8 +192,28 @@ class MainActivity : Activity() {
             Diag.mark(this, "lista guardada en pantalla (${Sync.entries.size} cajas)")
         }
         if (s.authKey != null) sync("", "") else if (s.manual().length() > 0) refreshLocal()
+        refreshLastOpened()
         refreshTrakt()
         thread { try { Backup.save(applicationContext) } catch (e: Exception) { } }   // backup al abrir
+    }
+
+    // Al volver a la app, actualiza ya el contador de la última serie que abriste (solo esa) y la vuelve a mirar
+    // a los 20 s, 1 min y 3 min por si Stremio tarda en avisarle a Trakt. Una consulta liviana cada vez.
+    @Volatile private var lastGen = 0
+    private fun refreshLastOpened() {
+        val o = Store(this).opened()
+        var id = ""; var t = 0L
+        for (k in o.keys()) { val v = o.optLong(k); if (v > t) { t = v; id = k } }
+        if (id.isEmpty() || System.currentTimeMillis() - t > 6 * 3600 * 1000L || !(id.startsWith("tt") || id.startsWith("mt"))) return
+        val gen = ++lastGen
+        val sid = id
+        thread {
+            for (d in longArrayOf(0L, 20000L, 60000L, 180000L)) {
+                if (d > 0) try { Thread.sleep(d) } catch (e: Exception) { return@thread }
+                if (gen != lastGen || isFinishing || isDestroyed) return@thread
+                try { if (TraktSync.refreshOne(applicationContext, sid)) { Sync.rebuild(applicationContext); refreshLocal() } } catch (e: Exception) { }
+            }
+        }
     }
 
     // Capítulo siguiente, cuántos faltan y cuándo viste algo por última vez (Trakt), en segundo plano.
@@ -419,10 +439,41 @@ class MainActivity : Activity() {
             if (e.item.type == "movie") { opts.add("Marcar como visto en Trakt"); acts.add { traktMovie(e) } }
             else { opts.add("Capítulos pendientes en Trakt"); acts.add { traktSeries(e) } }
         }
+        opts.add("Cambiar dónde la veo"); acts.add { changeWhere(e) }
         opts.add("Mover"); acts.add { startMove(e) }
         opts.add("Borrar de la estantería"); acts.add { removeEntry(e) }
         opts.add("Salir"); acts.add { }
         AlertDialog.Builder(this).setTitle(e.item.name).setItems(opts.toTypedArray()) { _, w -> acts[w]() }.show()
+    }
+
+    // Cambia la app con la que se ve una caja. Manual: cambia el servicio. De Stremio: crea una caja manual y esconde la de Stremio.
+    private fun changeWhere(e: Entry) {
+        if (e.pkg != null) {
+            pickAppFor { pkg, label, site ->
+                Store(this).setManualApp(e.item.id, pkg, label, site)
+                toast("Ahora se ve en $label"); refreshLocal()
+            }
+            return
+        }
+        val key = Store(this).tmdbKey
+        if (key.isNullOrBlank()) { askKey { changeWhere(e) }; return }
+        val yr = e.item.year.take(4).takeIf { it.length == 4 && it.all { c -> c.isDigit() } }
+        thread {
+            try {
+                var hits = Tmdb.search(key, e.item.name + (if (yr != null) " $yr" else ""))
+                if (hits.isEmpty()) hits = Tmdb.search(key, e.item.name)
+                runOnUiThread {
+                    if (hits.isEmpty()) toast("No encontré esa película o serie en TMDB")
+                    else showHits(hits) { hit ->
+                        pickAppFor { pkg, label, site ->
+                            Store(this).hide(e.item.id)
+                            addManual(hit, pkg, label, site)
+                            toast("Ahora se ve en $label (la de Stremio quedó escondida)")
+                        }
+                    }
+                }
+            } catch (x: Exception) { runOnUiThread { toast("Error: ${x.message}") } }
+        }
     }
 
     // ---- Mover una caja (no altera el orden automático: al volver a verla, sube al principio) ----
@@ -638,7 +689,7 @@ class MainActivity : Activity() {
     private fun recoverHelp() {
         val inst = installedApps().map { (it.first + " " + it.second).lowercase() }
         val ma = Store(this).myApps()
-        val list = (0 until ma.length()).joinToString("\n") { val o = ma.getJSONObject(it); (if (hasApp(o.optString("k"), inst)) "✔ " else "✘ ") + o.optString("l") }
+        val list = (0 until ma.length()).sortedBy { ma.getJSONObject(it).optString("l").lowercase() }.joinToString("\n") { val o = ma.getJSONObject(it); (if (hasApp(o.optString("k"), inst)) "✔ " else "✘ ") + o.optString("l") + (if (o.optString("k") == "downloader") " (fija)" else "") }
         val msg = "Apps (✔ ya está, ✘ falta instalarla):\n$list\n\nPasos:\n1. Instalá las que falten.\n2. Entrá a Stremio acá para traer tus series.\n3. Más… → Backup por Wi-Fi: subí el archivo desde la compu (o Restaurar backup si está en Descargas).\n4. Volvé a poner las claves de TMDB y Trakt."
         AlertDialog.Builder(this).setTitle("Recuperar desde backup").setMessage(msg)
             .setPositiveButton("Backup por Wi-Fi") { _, _ -> wifiBackup() }.setNeutralButton("Restaurar de Descargas") { _, _ -> restoreBackup() }.setNegativeButton("Cerrar", null).show()
@@ -741,13 +792,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showHits(h: List<Tmdb.Hit>) {
+    private fun showHits(h: List<Tmdb.Hit>, onPick: (Tmdb.Hit) -> Unit = { pickApp(it) }) {
         if (h.isEmpty()) { Toast.makeText(this, "Sin resultados", Toast.LENGTH_LONG).show(); return }
         val names = h.map {
             it.title + (if (it.english.isNotBlank() && it.english != it.title) " / ${it.english}" else "") +
                 (if (it.year.isNotBlank()) " (${it.year})" else "") + " · " + (if (it.tv) "Serie" else "Película")
         }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("¿Cuál es?").setItems(names) { _, i -> pickApp(h[i]) }.setNegativeButton("Salir", null).show()
+        AlertDialog.Builder(this).setTitle("¿Cuál es?").setItems(names) { _, i -> onPick(h[i]) }.setNegativeButton("Salir", null).show()
     }
 
     private fun installedApps(): List<Pair<String, String>> {
@@ -770,13 +821,15 @@ class MainActivity : Activity() {
     }
 
     // Opciones de mis apps para ver (en ese orden); luego Navegador web y "Otro" (no abre ninguna lista).
-    private fun pickApp(hit: Tmdb.Hit) {
+    private fun pickApp(hit: Tmdb.Hit) = pickAppFor { pkg, label, site -> addManual(hit, pkg, label, site) }
+
+    private fun pickAppFor(onPick: (String, String, String) -> Unit) {
         val a = Store(this).myApps(); val ls = ArrayList<String>()
         for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.optBoolean("v", true)) ls.add(o.optString("l")) }
         val names = (ls + listOf("Navegador web", "Otro")).toTypedArray()
         AlertDialog.Builder(this).setTitle("¿Dónde la vas a ver?").setItems(names) { _, i ->
-            if (names[i] == "Navegador web") pickSite(hit)
-            else addManual(hit, if (names[i] == "Otro") "" else packageFor(names[i]), names[i])
+            if (names[i] == "Navegador web") pickSiteFor(onPick)
+            else onPick(if (names[i] == "Otro") "" else packageFor(names[i]), names[i], "")
         }.setNegativeButton("Salir", null).show()
     }
 
@@ -786,14 +839,16 @@ class MainActivity : Activity() {
     private fun myAppsDialog() {
         val st = Store(this); val a = st.myApps()
         val inst = installedApps().map { (it.first + " " + it.second).lowercase() }
+        val order = (0 until a.length()).sortedBy { a.getJSONObject(it).optString("l").lowercase() }
         val labels = ArrayList<String>()
-        for (i in 0 until a.length()) { val o = a.getJSONObject(i); labels.add((if (hasApp(o.optString("k"), inst)) "✔ " else "✘ ") + o.optString("l")) }
+        for (i in order) { val o = a.getJSONObject(i); labels.add((if (hasApp(o.optString("k"), inst)) "✔ " else "✘ ") + o.optString("l") + (if (o.optString("k") == "downloader") " (fija)" else "")) }
         labels.add("+ Agregar una app instalada…")
-        AlertDialog.Builder(this).setTitle("Mis apps (✔ instalada, ✘ falta)").setItems(labels.toTypedArray()) { _, i ->
-            if (i == a.length()) addMyApp()
+        AlertDialog.Builder(this).setTitle("Mis apps (✔ instalada, ✘ falta)").setItems(labels.toTypedArray()) { _, w ->
+            if (w == order.size) addMyApp()
             else {
+                val i = order[w]
                 val o = a.getJSONObject(i)
-                if (o.optString("k") == "downloader") { toast("Downloader no se puede sacar de la lista"); return@setItems }
+                if (o.optString("k") == "downloader") { toast("Downloader es fija: no se puede sacar de la lista"); return@setItems }
                 AlertDialog.Builder(this).setTitle(o.optString("l")).setMessage("¿Sacarla de Mis apps? (No se desinstala nada.)")
                     .setPositiveButton("Sacar") { _, _ ->
                         val n = JSONArray(); for (j in 0 until a.length()) if (j != i) n.put(a.getJSONObject(j))
@@ -815,19 +870,21 @@ class MainActivity : Activity() {
     }
 
     // Navegador propio: elegís una de las páginas permitidas (se cargan en Más… → Páginas del navegador web).
-    private fun pickSite(hit: Tmdb.Hit) {
+    private fun pickSite(hit: Tmdb.Hit) = pickSiteFor { pkg, label, site -> addManual(hit, pkg, label, site) }
+
+    private fun pickSiteFor(onPick: (String, String, String) -> Unit) {
         val a = Store(this).webSites()
         val urls = ArrayList<String>()
         for (i in 0 until a.length()) urls.add(a.getString(i))
         if (urls.isEmpty()) {
             AlertDialog.Builder(this).setTitle("Navegador web").setMessage("Todavía no hay páginas permitidas. Agregá una y después elegila para esta serie.")
-                .setPositiveButton("Agregar una página") { _, _ -> addSite({ u -> addManual(hit, "web:" + WebUtil.host(u), "Web", u) }) { } }.setNegativeButton("Cancelar", null).show()
+                .setPositiveButton("Agregar una página") { _, _ -> addSite({ u -> onPick("web:" + WebUtil.host(u), "Web", u) }) { } }.setNegativeButton("Cancelar", null).show()
             return
         }
         val opts = (urls.map { WebUtil.host(it) } + "+ Agregar otra página…").toTypedArray()
         AlertDialog.Builder(this).setTitle("¿En qué página?").setItems(opts) { _, i ->
-            if (i == urls.size) addSite({ u -> addManual(hit, "web:" + WebUtil.host(u), "Web", u) }) { }
-            else addManual(hit, "web:" + WebUtil.host(urls[i]), "Web", urls[i])
+            if (i == urls.size) addSite({ u -> onPick("web:" + WebUtil.host(u), "Web", u) }) { }
+            else onPick("web:" + WebUtil.host(urls[i]), "Web", urls[i])
         }.setNegativeButton("Cancelar", null).show()
     }
 

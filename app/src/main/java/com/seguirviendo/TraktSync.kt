@@ -18,6 +18,35 @@ object TraktSync {
         }
     }
 
+    // Actualiza ya, sin esperar, solo el contador de una serie (la que acabás de ver). true si cambió algo.
+    fun refreshOne(c: Context, id: String): Boolean {
+        val s = Store(c)
+        if (!Trakt.connected(s)) return false
+        if (id.startsWith("mt")) {
+            val a = s.manual()
+            var o: org.json.JSONObject? = null
+            for (i in 0 until a.length()) { val x = a.getJSONObject(i); if (x.optString("id") == id && x.optString("type") != "movie") o = x }
+            val ob = o ?: return false
+            val tmdb = id.drop(2).toIntOrNull() ?: return false
+            var tid = ob.optInt("tid", 0)
+            if (tid <= 0) tid = Trakt.showId(s, tmdb) ?: return false
+            val pr = Trakt.progress(s, tid.toString())
+            val before = s.leftWatched(id)
+            var ch = s.setNext(id, tid, pr.next?.first ?: 0, pr.next?.second ?: 0, pr.left)
+            s.setLeft(id, pr.left, pr.lastWatched)
+            if (pr.lastWatched != before) ch = true
+            return ch
+        }
+        if (id.startsWith("tt")) {
+            return try {
+                val pr = Trakt.progress(s, id)
+                val ch = s.leftFor(id) != pr.left || s.leftWatched(id) != pr.lastWatched
+                s.setLeft(id, pr.left, pr.lastWatched); ch
+            } catch (e: Trakt.TraktHttp) { if (e.code == 404) s.setLeft(id, -1, 0L); false }
+        }
+        return false
+    }
+
     // Devuelve true si algo cambió (hay que reordenar / republicar).
     fun refresh(c: Context): Boolean {
         val s = Store(c)
