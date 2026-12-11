@@ -23,7 +23,7 @@ class PosterProvider : ContentProvider() {
         val ctx = context!!
         val nq = uri.getQueryParameter("n")?.toIntOrNull()   // null = sin sticker, -1 = pantalla vacía, N = faltan N capítulos
         val yr = uri.getQueryParameter("y") ?: ""
-        val f = File(ctx.cacheDir, "pv14_" + src.hashCode() + "_" + (nq ?: "x") + "_" + yr.hashCode() + ".png")
+        val f = File(ctx.cacheDir, "pv15_" + src.hashCode() + "_" + (nq ?: "x") + "_" + yr.hashCode() + ".png")
         if (!f.exists()) {
             try {
                 val conn = URL(src.replaceFirst("http://", "https://")).openConnection()
@@ -34,20 +34,53 @@ class PosterProvider : ContentProvider() {
                 val out = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888)
                 val c = Canvas(out)
                 c.drawBitmap(bg, null, RectF(0f, 0f, 640f, 360f), Paint(Paint.FILTER_BITMAP_FLAG))
-                var w = poster.width * 360f / poster.height
-                var h = 360f
-                if (w > 600f) { w = 600f; h = w * poster.height / poster.width }
+                // tapita gris (la que se abre) y sombrita arriba a la izquierda
+                val flap = Paint(Paint.ANTI_ALIAS_FLAG)
+                flap.color = 0xFF696B73.toInt()
+                c.drawRoundRect(RectF(7f, 8f, 633f, 46f), 9f, 9f, flap)
+                flap.style = Paint.Style.STROKE; flap.strokeWidth = 2f; flap.color = 0xFF9698A0.toInt()
+                c.drawRoundRect(RectF(8f, 9f, 632f, 45f), 8f, 8f, flap)
+                flap.strokeWidth = 3f; flap.color = 0xFF42444C.toInt()
+                c.drawLine(14f, 43f, 626f, 43f, flap)
+                val cs = Paint()
+                c.save(); c.scale(190f, 140f)
+                cs.shader = android.graphics.RadialGradient(0f, 0f, 1f,
+                    intArrayOf(0xB9000000.toInt(), 0x78000000, 0x41000000, 0x17000000, 0x00000000),
+                    floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f), android.graphics.Shader.TileMode.CLAMP)
+                c.drawRect(0f, 0f, 1f, 1f, cs)
+                c.restore()
+                // brillo suave en el vidrio de la derecha (más fuerte abajo a la derecha)
+                run {
+                    val gx0 = 443; val gy0 = 120; val gw = 154; val gh = 135
+                    val gl = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
+                    val px = IntArray(gw * gh)
+                    for (y in 0 until gh) for (x in 0 until gw) {
+                        val k = (x / gw.toFloat() + y / gh.toFloat()) / 2f
+                        val t = Math.max(0f, (k - 0.45f) / 0.55f)
+                        val al = (70f * Math.pow(t.toDouble(), 1.5)).toInt()
+                        px[y * gw + x] = (al shl 24) or 0x00FFFFFF
+                    }
+                    gl.setPixels(px, 0, gw, 0, 0, gw, gh)
+                    c.save()
+                    val cp = android.graphics.Path(); cp.addRoundRect(RectF(gx0.toFloat(), gy0.toFloat(), (gx0 + gw).toFloat(), (gy0 + gh).toFloat()), 11f, 11f, android.graphics.Path.Direction.CW)
+                    c.clipPath(cp); c.drawBitmap(gl, gx0.toFloat(), gy0.toFloat(), null); c.restore()
+                }
+                // póster pegado debajo de la tapita: margen arriba 52, abajo 16
+                val topM = 52f; val botM = 16f
+                var h = 360f - topM - botM
+                var w = poster.width * h / poster.height
+                if (w > 400f) { w = 400f; h = w * poster.height / poster.width }
                 val left = (640f - w) / 2f
-                val top = (360f - h) / 2f
+                val top = topM + (360f - topM - botM - h) / 2f
                 val sh = Paint()
                 sh.color = 0xFF000000.toInt()
-                for ((grow, alpha) in listOf(10f to 30, 6f to 45, 3f to 60)) {
+                for ((grow, alpha) in listOf(4f to 25, 2.5f to 40, 1f to 60)) {
                     sh.alpha = alpha
-                    c.drawRect(left - grow + 4f, top, left + w + grow + 4f, top + h, sh)
+                    c.drawRect(left - grow + 1f, top + 3f - grow / 2f, left + w + grow + 1f, top + h + 3f + grow, sh)
                 }
                 val border = Paint()
                 border.color = 0xFFF4F1E8.toInt()
-                c.drawRect(left - 3f, top, left + w + 3f, top + h, border)
+                c.drawRect(left - 3f, top - 3f, left + w + 3f, top + h + 3f, border)
                 c.drawBitmap(poster, null, RectF(left, top, left + w, top + h), Paint(Paint.FILTER_BITMAP_FLAG))
                 if (nq != null) {   // sticker sobre el casete, a la derecha del póster, abajo (no tapa la carátula)
                     val txt = if (nq < 0) "" else "-$nq"

@@ -109,9 +109,20 @@ class Store(private val c: Context) {
         val a = JSONArray()
         fun add(l: String, k: String, v: Boolean) { a.put(JSONObject().put("l", l).put("k", k).put("v", v)) }
         add("Stremio", "stremio", false); add("Netflix", "netflix", true); add("Flow", "flow", true); add("YouTube", "youtube", true)
-        add("Mercado Play", "mercado", true); add("Zoomaníacos", "zoo", true); add("Downloader", "downloader", false)
+        add("Mercado Play", "mercado", true); add("Zoowomaníacos", "zoo", true); add("Downloader", "downloader", false)
         return a
     }
+    // v45: Zoomaníacos pasa a llamarse Zoowomaníacos (lista de Mis apps y cajas manuales).
+    fun migrateZoo() {
+        val ma = p.getString("ma", null)
+        if (ma != null && ma.contains("Zoomaníacos")) p.edit().putString("ma", ma.replace("Zoomaníacos", "Zoowomaníacos")).apply()
+        val m = p.getString("m", null)
+        if (m != null && m.contains("Zoomaníacos")) p.edit().putString("m", m.replace("Zoomaníacos", "Zoowomaníacos")).apply()
+    }
+    // Drive (v45): dirección del script y clave que escribe el usuario dentro de la app.
+    fun driveUrl(): String = p.getString("drv_url", "") ?: ""
+    fun driveKey(): String = p.getString("drv_key", "") ?: ""
+    fun setDrive(u: String, k: String) { p.edit().putString("drv_url", u.trim()).putString("drv_key", k.trim()).apply() }
     fun myApps(): JSONArray {
         val a = try { JSONArray(p.getString("ma", null) ?: return defaultApps()) } catch (e: Exception) { return defaultApps() }
         var hasDl = false

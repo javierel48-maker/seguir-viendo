@@ -84,6 +84,7 @@ class MainActivity : Activity() {
         super.onCreate(b)
         Diag.mark(this, "onCreate")
         val s = Store(this)
+        s.migrateZoo()
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
         // Encabezado: logo con marco gris + versión chiquita abajo + televisor con el total + botones
         val logoBox = FrameLayout(this).apply {
@@ -110,9 +111,9 @@ class MainActivity : Activity() {
         btnAdd.setOnClickListener { startAdd() }
         btnMore.setOnClickListener {
             val tr = if (Trakt.connected(Store(this))) "Trakt: conectado (volver a conectar)" else "Conectar Trakt"
-            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Mis apps", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Diagnóstico de arranque")) { _, w ->
+            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Mis apps", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Marcar esta versión como segura", "Conectar Drive", "Diagnóstico de arranque")) { _, w ->
                 when (w) {
-                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> myAppsDialog(); 8 -> wifiBackup(); 9 -> recoverHelp()
+                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> myAppsDialog(); 8 -> wifiBackup(); 9 -> recoverHelp(); 10 -> markSafe(); 11 -> connectDrive()
                     else -> AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(Diag.report(this)).setPositiveButton("Cerrar", null).show()
                 }
             }.show()
@@ -419,6 +420,7 @@ class MainActivity : Activity() {
                     FrameLayout.LayoutParams(sw + (2 * m).toInt(), sh + (2 * m).toInt(), Gravity.START or Gravity.BOTTOM).apply { leftMargin = (0.034f * w - m).toInt(); bottomMargin = bm0 - m.toInt() })
             }
         }
+        content.addView(BoxFx(this), FrameLayout.LayoutParams(MP, MP))
         box.addView(content, LinearLayout.LayoutParams(MP, MP))
         box.setOnFocusChangeListener { v, f ->
             v.background = coverBg(f, e.item.id == moving)
@@ -684,6 +686,31 @@ class MainActivity : Activity() {
     }
 
     private var bsrv: BackupServer? = null
+
+    // v45: guardar en Drive la versión que anda (zip + APK + backup).
+    private fun markSafe() {
+        val s = Store(this)
+        if (s.driveUrl().isBlank()) { toast("Primero conectá Drive"); connectDrive(); return }
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+        AlertDialog.Builder(this).setTitle("Marcar $ver como segura")
+            .setMessage("Guarda en tu Drive el zip, el APK y el backup de esta versión. Tarda unos segundos.")
+            .setPositiveButton("Guardar") { _, _ ->
+                toast("Guardando en Drive…")
+                Thread { val r = Drive.markSafe(applicationContext, ver); runOnUiThread { AlertDialog.Builder(this).setTitle("Drive").setMessage(r).setPositiveButton("Cerrar", null).show() } }.start()
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun connectDrive() {
+        val s = Store(this)
+        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), 0) }
+        val u = EditText(this).apply { hint = "Dirección del script (https://script.google.com/…)"; setText(s.driveUrl()); setSingleLine(true) }
+        val k = EditText(this).apply { hint = "Clave"; setText(s.driveKey()); setSingleLine(true) }
+        okKb(u); okKb(k)
+        l.addView(u); l.addView(k)
+        AlertDialog.Builder(this).setTitle("Conectar Drive").setView(l)
+            .setPositiveButton("Guardar") { _, _ -> s.setDrive(u.text.toString(), k.text.toString()); toast("Drive conectado") }
+            .setNegativeButton("Cancelar", null).show()
+    }
 
     // Página temporal por Wi-Fi para bajar el backup a la compu o subir uno para restaurar.
     private fun wifiBackup() {
