@@ -123,6 +123,23 @@ class Store(private val c: Context) {
     fun driveUrl(): String = p.getString("drv_url", "") ?: ""
     fun driveKey(): String = p.getString("drv_key", "") ?: ""
     fun setDrive(u: String, k: String) { p.edit().putString("drv_url", u.trim()).putString("drv_key", k.trim()).apply() }
+    // Carátulas (v46): interruptor español/inglés, carátulas en español ya buscadas y las elegidas a mano por caja.
+    var postersEs: Boolean
+        get() = p.getBoolean("pes", true)
+        set(v) { p.edit().putBoolean("pes", v).apply(); Backup.saveAsync(c.applicationContext) }
+    fun setPostersEsRaw(v: Boolean) { p.edit().putBoolean("pes", v).apply() }
+    fun posterEsCache(id: String): String? = c.getSharedPreferences("pes_cache", 0).let { if (it.contains(id)) it.getString(id, "") else null }
+    fun setPosterEsCache(id: String, u: String) { c.getSharedPreferences("pes_cache", 0).edit().putString(id, u).apply() }
+    fun posterOverrides(): JSONObject = try { JSONObject(p.getString("pov", "{}")!!) } catch (e: Exception) { JSONObject() }
+    fun setPosterOverride(id: String, u: String?) {
+        val o = posterOverrides()
+        if (u.isNullOrBlank()) o.remove(id) else o.put(id, u)
+        p.edit().putString("pov", o.toString()).apply(); Backup.saveAsync(c.applicationContext)
+    }
+    fun setPosterOverrideRaw(id: String, u: String) { p.edit().putString("pov", posterOverrides().put(id, u).toString()).apply() }
+    // Años que TMDB no encontró: se vuelve a probar a los 3 días (antes quedaba "sin año" para siempre).
+    fun yearMissRecent(id: String): Boolean = c.getSharedPreferences("ymiss", 0).getLong(id, 0L) > System.currentTimeMillis() - 3 * 24 * 3600 * 1000L
+    fun setYearMiss(id: String) { c.getSharedPreferences("ymiss", 0).edit().putLong(id, System.currentTimeMillis()).apply() }
     fun myApps(): JSONArray {
         val a = try { JSONArray(p.getString("ma", null) ?: return defaultApps()) } catch (e: Exception) { return defaultApps() }
         var hasDl = false

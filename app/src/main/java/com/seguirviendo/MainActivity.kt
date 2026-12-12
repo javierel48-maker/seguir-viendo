@@ -111,9 +111,9 @@ class MainActivity : Activity() {
         btnAdd.setOnClickListener { startAdd() }
         btnMore.setOnClickListener {
             val tr = if (Trakt.connected(Store(this))) "Trakt: conectado (volver a conectar)" else "Conectar Trakt"
-            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Mis apps", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Marcar esta versión como segura", "Conectar Drive", "Diagnóstico de arranque")) { _, w ->
+            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Mis apps", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Marcar esta versión como segura", "Conectar Drive", "Estado de conexiones", if (Store(this).postersEs) "Carátulas: en español (tocá para inglés)" else "Carátulas: en inglés (tocá para español)", "Diagnóstico de arranque")) { _, w ->
                 when (w) {
-                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> myAppsDialog(); 8 -> wifiBackup(); 9 -> recoverHelp(); 10 -> markSafe(); 11 -> connectDrive()
+                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> myAppsDialog(); 8 -> wifiBackup(); 9 -> recoverHelp(); 10 -> markSafe(); 11 -> connectDrive(); 12 -> connectionsDialog(); 13 -> togglePosters()
                     else -> AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(Diag.report(this)).setPositiveButton("Cerrar", null).show()
                 }
             }.show()
@@ -326,7 +326,7 @@ class MainActivity : Activity() {
     private fun render(focusId: String? = null) {
         val es = Sync.entries
         counter.set(es)
-        val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left + it.item.year }
+        val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left + it.item.year + (it.item.poster ?: "") }
         if (nsig == sig && covers.isNotEmpty()) return   // nada cambió: no se rearma (evita el pestañeo)
         sig = nsig
         shelf.removeAllViews(); covers.clear(); ledges.clear(); selIdx = -1
@@ -442,6 +442,7 @@ class MainActivity : Activity() {
             else { opts.add("Capítulos pendientes en Trakt"); acts.add { traktSeries(e) } }
         }
         opts.add("Cambiar dónde la veo"); acts.add { changeWhere(e) }
+        opts.add("Cambiar carátula"); acts.add { changeCover(e) }
         opts.add("Mover"); acts.add { startMove(e) }
         opts.add("Borrar de la estantería"); acts.add { removeEntry(e) }
         opts.add("Salir"); acts.add { }
@@ -686,6 +687,81 @@ class MainActivity : Activity() {
     }
 
     private var bsrv: BackupServer? = null
+
+    // v46: carátulas en español o en inglés (interruptor general) y carátula elegida a mano por caja.
+    private fun togglePosters() {
+        val s = Store(this)
+        if (!s.postersEs) {
+            if (s.tmdbKey.isNullOrBlank()) { toast("Falta la clave de TMDB: cargala y probá de nuevo"); askKey { }; return }
+            s.postersEs = true
+            toast("Carátulas en español: las voy cambiando de a poco")
+            sync("", "")
+        } else {
+            s.postersEs = false
+            toast("Carátulas en inglés")
+            refreshLocal()
+        }
+    }
+
+    private fun changeCover(e: Entry) {
+        val s = Store(this); val key = s.tmdbKey
+        if (key.isNullOrBlank()) { toast("Falta la clave de TMDB"); askKey { changeCover(e) }; return }
+        toast("Buscando carátulas…")
+        thread {
+            val list = try { Tmdb.posters(key, e.item.id, e.item.type != "movie") } catch (x: Exception) { null }
+            runOnUiThread {
+                if (list == null) toast("No pude traer las carátulas (revisá internet y la clave)")
+                else if (list.isEmpty()) toast("TMDB no tiene carátulas de este título")
+                else showCovers(e, list)
+            }
+        }
+    }
+
+    private fun showCovers(e: Entry, list: List<Tmdb.Pic>) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        var dlg: AlertDialog? = null
+        for (pic in list) {
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; isFocusable = true; isClickable = true; setPadding(dp(4), dp(4), dp(4), dp(4)) }
+            fun bg(f: Boolean) = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(0x00000000); setStroke(dp(if (f) 3 else 1), if (f) sky else 0x33888888) }
+            col.background = bg(false)
+            col.setOnFocusChangeListener { v, f -> v.background = bg(f) }
+            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            col.addView(iv, LinearLayout.LayoutParams(dp(110), dp(165)))
+            col.addView(TextView(this).apply { text = pic.label; textSize = 12f; gravity = Gravity.CENTER })
+            poster(pic.url, iv)
+            col.setOnClickListener { Store(this).setPosterOverride(e.item.id, pic.url); dlg?.dismiss(); toast("Carátula cambiada"); refreshLocal() }
+            row.addView(col, LinearLayout.LayoutParams(dp(124), WC).apply { rightMargin = dp(6) })
+        }
+        val hs = HorizontalScrollView(this); hs.addView(row)
+        val b = AlertDialog.Builder(this).setTitle("Elegí la carátula").setView(hs).setNegativeButton("Cancelar", null)
+        if (Store(this).posterOverrides().has(e.item.id)) b.setNeutralButton("Volver a la automática") { _, _ -> Store(this).setPosterOverride(e.item.id, null); toast("Vuelve a la carátula automática"); refreshLocal() }
+        dlg = b.show()
+    }
+
+    // v46: qué está conectado (Stremio, TMDB y Trakt); tocando una línea se vuelve a conectar.
+    private fun connectionsDialog() {
+        val s = Store(this)
+        toast("Comprobando…")
+        thread {
+            val key = s.tmdbKey
+            val tmdb = if (key.isNullOrBlank()) 0 else if (Tmdb.keyWorks(key)) 1 else 2
+            runOnUiThread {
+                val st = s.authKey != null
+                val tr = Trakt.connected(s)
+                val opts = arrayOf(
+                    "Stremio: " + (if (st) "conectado ✔" else "desconectado ✘ (tocá para iniciar sesión)"),
+                    "TMDB: " + (if (tmdb == 1) "clave cargada y funciona ✔" else if (tmdb == 2) "clave cargada pero no responde ✘ (tocá para cambiarla)" else "sin clave ✘ (tocá para cargarla)"),
+                    "Trakt: " + (if (tr) "conectado ✔ (tocá para volver a conectar)" else "desconectado ✘ (tocá para conectar)"))
+                AlertDialog.Builder(this).setTitle("Estado de conexiones").setItems(opts) { _, w ->
+                    when (w) {
+                        0 -> if (!st) { login.visibility = View.VISIBLE; shelfFrame.visibility = View.GONE } else toast("Stremio ya está conectado")
+                        1 -> askKey { }
+                        else -> connectTrakt()
+                    }
+                }.setNegativeButton("Cerrar", null).show()
+            }
+        }
+    }
 
     // v45: guardar en Drive la versión que anda (zip + APK + backup).
     private fun markSafe() {

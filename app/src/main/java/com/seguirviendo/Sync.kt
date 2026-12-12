@@ -142,7 +142,10 @@ object Sync {
         val f = effFn(s)
         val lc = s.leftJson()
         val all = (lastItems + manualItems(s)).map { it to f(it) }.sortedByDescending { it.second }.map { it.first }
-        return all.map { x ->
+        val pov = s.posterOverrides(); val pes = s.postersEs
+        return all.map { x0 ->
+            val pp = pov.optString(x0.id).takeIf { it.isNotBlank() } ?: (if (pes) s.posterEsCache(x0.id)?.takeIf { it.isNotBlank() } else null) ?: x0.poster
+            val x = if (pp == x0.poster) x0 else Item(x0.id, x0.name, x0.type, pp, x0.videoId, x0.offset, x0.duration, x0.last, x0.year)
             val p = x.videoId?.split(":")
             val ep = if (x.type != "movie" && p != null && p.size >= 3) " · T${p[1]} E${p[2]}" else ""
             val m = meta[x.id]
@@ -175,7 +178,7 @@ object Sync {
                 if (parts != null && parts.size >= 3) b.setDescription("Temporada ${parts[1]} · Episodio ${parts[2]}")
                 val bt = badgeText(e)
                 val nq = (if (bt == null) "" else "&n=" + (if (bt.isEmpty()) "-1" else e.left.toString())) + (if (Regex("\\d{4}").containsMatchIn(x.year)) "&y=" + Uri.encode(x.year) else "")
-                x.poster?.let { p -> b.setPosterArtUri(Uri.parse("content://com.seguirviendo.posters/p.png?v=14$nq&u=" + Uri.encode(p))) }
+                x.poster?.let { p -> b.setPosterArtUri(Uri.parse("content://com.seguirviendo.posters/p.png?v=15$nq&u=" + Uri.encode(p))) }
                 if (c.contentResolver.insert(TvContractCompat.PreviewPrograms.CONTENT_URI, b.build().toContentValues()) != null) n++
             }
             s.pubSig = sigNow; s.pubTime = System.currentTimeMillis()
@@ -241,15 +244,25 @@ object Sync {
         var pedidos = 0
         var cambio = false
         val list = first.map { x ->
-            if (x.year.isNotBlank() || !x.id.startsWith("tt") || s.yearCache(x.id) != null || tk.isNullOrBlank() || pedidos >= 25) x
+            if (x.year.isNotBlank() || !x.id.startsWith("tt") || !s.yearCache(x.id).isNullOrBlank() || s.yearMissRecent(x.id) || tk.isNullOrBlank() || pedidos >= 25) x
             else {
                 pedidos++
                 val y = try { Tmdb.yearForImdb(tk, x.id, x.type != "movie") } catch (e: Exception) { null }
-                if (y != null) s.setYearCache(x.id, y)
+                if (y != null) { if (y.isBlank()) s.setYearMiss(x.id) else s.setYearCache(x.id, y) }
                 if (y.isNullOrBlank()) x else { cambio = true; Item(x.id, x.name, x.type, x.poster, x.videoId, x.offset, x.duration, x.last, y) }
             }
         }
         if (cambio) { lastItems = list; s.saveItems(list) }
+        // Pasada 3: carátulas en castellano (hasta 40 por vez, se recuerdan). Solo si está activado y hay clave de TMDB.
+        if (s.postersEs && !tk.isNullOrBlank()) {
+            var n = 0; var ch = false
+            for (x in (list + manualItems(s))) {
+                if (n >= 40) break
+                if (s.posterEsCache(x.id) != null) continue
+                n++
+                try { val u = Tmdb.posterEs(tk, x.id, x.type != "movie"); s.setPosterEsCache(x.id, u); if (u.isNotBlank()) ch = true } catch (e: Exception) { }
+            }
+        }
         val es = buildEntries(s)
         entries = es
         val msg = "Biblioteca: ${lib.total}. A medias: ${list.size}." + publishRow(c, s, es)

@@ -99,10 +99,54 @@ object Tmdb {
         return t.ifBlank { null }
     }
 
+    // Código de TMDB de un título: de Stremio (tt…) o agregado a mano (mm/mt + número). Si no está como lo marca Stremio, prueba con el otro tipo.
+    fun tmdbIdOf(key: String, id: String, tv: Boolean): Pair<Int, Boolean>? {
+        if (id.startsWith("mm")) return id.substring(2).toIntOrNull()?.let { it to false }
+        if (id.startsWith("mt")) return id.substring(2).toIntOrNull()?.let { it to true }
+        if (!id.startsWith("tt")) return null
+        val j = getJson(key, "/find/$id?external_source=imdb_id")
+        j.optJSONArray(if (tv) "tv_results" else "movie_results")?.optJSONObject(0)?.let { return it.getInt("id") to tv }
+        j.optJSONArray(if (tv) "movie_results" else "tv_results")?.optJSONObject(0)?.let { return it.getInt("id") to !tv }
+        return null
+    }
+
     // Año (o período) de un título de Stremio a partir de su código de IMDb. "" = TMDB no lo tiene.
     fun yearForImdb(key: String, imdb: String, tv: Boolean): String {
-        val j = getJson(key, "/find/$imdb?external_source=imdb_id")
-        val o = j.optJSONArray(if (tv) "tv_results" else "movie_results")?.optJSONObject(0) ?: return ""
-        return info(key, o.getInt("id"), tv).year
+        val r = tmdbIdOf(key, imdb, tv) ?: return ""
+        return info(key, r.first, r.second).year
     }
+
+    class Pic(val url: String, val label: String, val es: Boolean)
+
+    private fun picsOf(key: String, id: Int, tv: Boolean): List<Pic> {
+        val j = getJson(key, "/" + (if (tv) "tv" else "movie") + "/" + id + "/images?include_image_language=es,en,null")
+        val arr = j.optJSONArray("posters") ?: return emptyList()
+        val es = ArrayList<Pic>(); val en = ArrayList<Pic>(); val nl = ArrayList<Pic>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val fp = o.optString("file_path"); if (fp.isBlank() || fp == "null") continue
+            val lg = o.optString("iso_639_1").let { if (it == "null") "" else it }
+            val url = "https://image.tmdb.org/t/p/w342$fp"
+            when (lg) {
+                "es" -> es.add(Pic(url, "Español " + (es.size + 1), true))
+                "en" -> en.add(Pic(url, "Inglés " + (en.size + 1), false))
+                "" -> nl.add(Pic(url, "Sin texto " + (nl.size + 1), false))
+            }
+        }
+        return es.take(8) + en.take(6) + nl.take(3)
+    }
+
+    // Todas las carátulas que ofrece TMDB para un título (castellano primero).
+    fun posters(key: String, id: String, tv: Boolean): List<Pic> {
+        val r = tmdbIdOf(key, id, tv) ?: return emptyList()
+        return picsOf(key, r.first, r.second)
+    }
+
+    // Carátula en castellano. "" = TMDB no tiene una en castellano (respuesta firme); si falla la red tira excepción.
+    fun posterEs(key: String, id: String, tv: Boolean): String {
+        val r = tmdbIdOf(key, id, tv) ?: return ""
+        return picsOf(key, r.first, r.second).firstOrNull { it.es }?.url ?: ""
+    }
+
+    fun keyWorks(key: String): Boolean = try { getJson(key, "/configuration").has("images") } catch (e: Exception) { false }
 }
