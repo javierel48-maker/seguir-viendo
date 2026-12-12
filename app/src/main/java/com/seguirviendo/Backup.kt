@@ -159,7 +159,7 @@ object Backup {
             if (cur.size > before) { sp.edit().putStringSet(k, cur).apply(); n += cur.size - before }
         }
         val ov = s.posterOverrides()
-        for (k in b.pov.keys) if (!ov.has(k)) { s.setPosterOverrideRaw(k, b.pov.getString(k)); n++ }
+        for (k in b.pov.keys()) if (!ov.has(k)) { s.setPosterOverrideRaw(k, b.pov.getString(k)); n++ }
         if (b.pesOn != null && b.pesOn != s.postersEs) { s.setPostersEsRaw(b.pesOn); n++ }
         return n
     }
