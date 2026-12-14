@@ -61,5 +61,5 @@ object Band {
 }
 
 class BandView(ctx: Context, private val tm: Int, private val tr: Int) : View(ctx) {
-    override fun onDraw(canvas: Canvas) { Band.draw(canvas, 0f, 0f, width.toFloat(), height.toFloat(), tm, tr) }
+    override fun onDraw(canvas: Canvas) { try { Band.draw(canvas, 0f, 0f, width.toFloat(), height.toFloat(), tm, tr) } catch (e: Throwable) { } }
 }

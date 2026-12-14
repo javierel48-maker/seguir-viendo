@@ -204,7 +204,7 @@ object Sync {
             val left = if (x.type != "series") -2 else if (m != null) (mleft[x.id] ?: -1) else (lc.optJSONObject(x.id)?.optInt("n", -1) ?: -1)   // -2 sin sticker, -1 pantalla vacía, 0 vista entera
             val es = s.esTitle(x.id).let { if (it.isNullOrBlank()) "" else " ($it)" }   // título en español, si ya se buscó
             val on = if (isManualId(x.id)) s.bandManual else if (x.id.startsWith("tt")) s.bandStremio else false
-            val ck = if (on) s.chk(x.id) else null
+            val ck = try { if (on) s.chk(x.id) else null } catch (e: Throwable) { null }
             Entry(x, "C", "${x.name} ($svc)", "${x.name}$es$yr$ep ($svc)", m?.first, left, ck?.tm ?: -1, ck?.tr ?: -1)
         }
     }

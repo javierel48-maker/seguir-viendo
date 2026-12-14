@@ -80,7 +80,20 @@ class MainActivity : Activity() {
         b.setOnFocusChangeListener { v, f -> v.background = bg(f); (v as? TextView)?.setTextColor(if (f) 0xFF140A28.toInt() else cream) }
     }
 
+    // v47b: si algo se rompe al arrancar, en vez de cerrarse la app muestra el texto del error (para sacarle una foto).
+    private fun traceOf(t: Throwable): String { val sw = java.io.StringWriter(); t.printStackTrace(java.io.PrintWriter(sw)); return sw.toString().take(5000) }
+    private fun crashScreen(txt: String) {
+        val tvv = TextView(this).apply { text = "ERROR (sacale una foto):\n\n" + txt; textSize = 13f; setTextColor(0xFFFFFFFF.toInt()); setPadding(dp(24), dp(16), dp(24), dp(16)) }
+        setContentView(ScrollView(this).apply { setBackgroundColor(0xFF300000.toInt()); addView(tvv) })
+    }
+    private var crashShown = false
     override fun onCreate(b: Bundle?) {
+        val cp = getSharedPreferences("crash", 0)
+        val prev = cp.getString("t", null)
+        if (prev != null) { super.onCreate(b); cp.edit().remove("t").commit(); crashShown = true; crashScreen("Error de la vez anterior:\n" + prev); return }
+        try { onCreate2(b) } catch (t: Throwable) { crashShown = true; try { crashScreen(traceOf(t)) } catch (x: Throwable) { } }
+    }
+    private fun onCreate2(b: Bundle?) {
         super.onCreate(b)
         Diag.mark(this, "onCreate")
         val s = Store(this)
@@ -182,6 +195,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (crashShown) return
+        try { onResume2() } catch (t: Throwable) { crashShown = true; try { crashScreen(traceOf(t)) } catch (x: Throwable) { } }
+    }
+    private fun onResume2() {
         Diag.mark(this, "onResume")
         val s = Store(this)
         backfillInfo()
@@ -236,6 +253,7 @@ class MainActivity : Activity() {
 
     // Navegación con el control: por posición exacta en la grilla, sin depender de la geometría de Android.
     override fun dispatchKeyEvent(ev: KeyEvent): Boolean {
+        if (crashShown) return super.dispatchKeyEvent(ev)
         if (moving != null) {   // modo "Mover": flechas mueven la caja, OK la suelta, Atrás cancela
             if (ev.action == KeyEvent.ACTION_DOWN) when (ev.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> moveBy(-1)
@@ -320,11 +338,11 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(MP, dp(9))
         foreground = object : android.graphics.drawable.Drawable() {   // v47: una línea fina marrón donde se apoyan las cajas, con un reflejo claro abajo
             val pl = android.graphics.Paint()
-            override fun draw(cv: android.graphics.Canvas) {
+            override fun draw(cv: android.graphics.Canvas) { try {
                 val b = bounds
                 pl.color = 0xFF8C663A.toInt(); cv.drawRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.top + 2f, pl)
                 pl.color = 0xFFE8D6A6.toInt(); cv.drawRect(b.left.toFloat(), b.top + 2f, b.right.toFloat(), b.top + 3f, pl)
-            }
+            } catch (x: Throwable) { } }
             override fun setAlpha(a: Int) {}
             override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
             @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
@@ -415,7 +433,7 @@ class MainActivity : Activity() {
         val area = FrameLayout(this).apply { setBackgroundColor(0xFF2A2F36.toInt()) }
         val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         area.addView(img, FrameLayout.LayoutParams(MP, MP))
-        val bandSt = Sync.band(e)
+        val bandSt = try { Sync.band(e) } catch (x: Throwable) { 0 }
         if (bandSt == 2) img.colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })   // en TMDB pero no en Trakt: blanco y negro
         if (x.poster != null) poster(x.poster, img)
         else area.addView(tv(x.name, 11f, cream).apply { gravity = if (bandSt != 0) (Gravity.TOP or Gravity.START) else Gravity.CENTER; if (bandSt != 0) { setPadding(dp(4), dp(4), dp(4), 0); maxWidth = (w * 0.62f).toInt() } }, FrameLayout.LayoutParams(MP, MP))
@@ -1223,8 +1241,8 @@ class MainActivity : Activity() {
             bar.visibility = View.VISIBLE; bar.progress = (x.offset * 1000 / x.duration).toInt().coerceIn(0, 1000)
             info3.text = "Minuto ${x.offset / 60000} de ${x.duration / 60000} (-${maxOf(0L, (x.duration - x.offset) / 60000)})"
         } else { bar.visibility = View.INVISIBLE; info3.text = "" }
-        val bs = Sync.band(e)
-        if (bs != 0) {   // lo mismo que dice la banda: celeste; gris si la carátula está en blanco y negro; tilde verde / cruz roja
+        val bs = try { Sync.band(e) } catch (x: Throwable) { 0 }
+        if (bs != 0) try {   // lo mismo que dice la banda: celeste; gris si la carátula está en blanco y negro; tilde verde / cruz roja
             val sb = android.text.SpannableStringBuilder()
             if (info3.text.isNotEmpty()) sb.append(info3.text).append(" · ")
             val txtC = if (bs == 2) 0xFFAAAAAA.toInt() else 0xFFA5ECFC.toInt()
@@ -1233,7 +1251,7 @@ class MainActivity : Activity() {
             part("TMDB ", txtC); mk(e.tm == 1)
             if (e.tr != -1) { part("  TRAKT ", txtC); mk(e.tr == 1) }
             info3.text = sb
-        }
+        } catch (x: Throwable) { }
     }
 
     // Las portadas se guardan en el disco: al arrancar se leen de ahí, sin esperar a internet. Si falla, reintenta.
