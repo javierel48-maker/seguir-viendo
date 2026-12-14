@@ -18,7 +18,7 @@ import kotlin.concurrent.thread
 // Se guarda en la carpeta Descargas del aparato, fuera de la memoria privada de la app.
 object Backup {
     const val NAME = "javi-videoclub-backup.json"
-    class Info(val ts: Long, val count: Int, val manual: JSONArray, val webs: JSONArray = JSONArray(), val moved: JSONObject = JSONObject(), val hidden: JSONObject = JSONObject(), val watched: JSONObject = JSONObject(), val apps: JSONArray = JSONArray(), val doms: JSONObject = JSONObject(), val pov: JSONObject = JSONObject(), val pesOn: Boolean? = null) {
+    class Info(val ts: Long, val count: Int, val manual: JSONArray, val webs: JSONArray = JSONArray(), val moved: JSONObject = JSONObject(), val hidden: JSONObject = JSONObject(), val watched: JSONObject = JSONObject(), val apps: JSONArray = JSONArray(), val doms: JSONObject = JSONObject(), val pov: JSONObject = JSONObject(), val pesOn: Boolean? = null, val bandS: Boolean? = null, val bandM: Boolean? = null) {
         val extrasN: Int get() = webs.length() + moved.length() + hidden.length() + watched.length()
     }
 
@@ -44,7 +44,7 @@ object Backup {
             val j = JSONObject(text)
             if (j.optString("app") != "javi-videoclub") return null
             val a = j.getJSONArray("manual")
-            Info(j.optLong("ts"), a.length(), a, j.optJSONArray("webSites") ?: JSONArray(), j.optJSONObject("moved") ?: JSONObject(), j.optJSONObject("hidden") ?: JSONObject(), j.optJSONObject("watched") ?: JSONObject(), j.optJSONArray("myApps") ?: JSONArray(), j.optJSONObject("domains") ?: JSONObject(), j.optJSONObject("posterOv") ?: JSONObject(), if (j.has("postersEs")) j.optBoolean("postersEs", true) else null)
+            Info(j.optLong("ts"), a.length(), a, j.optJSONArray("webSites") ?: JSONArray(), j.optJSONObject("moved") ?: JSONObject(), j.optJSONObject("hidden") ?: JSONObject(), j.optJSONObject("watched") ?: JSONObject(), j.optJSONArray("myApps") ?: JSONArray(), j.optJSONObject("domains") ?: JSONObject(), j.optJSONObject("posterOv") ?: JSONObject(), if (j.has("postersEs")) j.optBoolean("postersEs", true) else null, if (j.has("bandStremio")) j.optBoolean("bandStremio", true) else null, if (j.has("bandManual")) j.optBoolean("bandManual", true) else null)
         } catch (e: Exception) { null }
     }
 
@@ -126,7 +126,7 @@ object Backup {
         val s = Store(c)
         val items = s.manual()
         return JSONObject().put("app", "javi-videoclub").put("version", 1).put("ts", System.currentTimeMillis())
-            .put("count", items.length()).put("manual", items).put("webSites", s.webSites()).put("moved", s.moved()).put("hidden", s.hidden()).put("watched", s.watchedAll()).put("myApps", s.myApps()).put("domains", doms(c)).put("postersEs", s.postersEs).put("posterOv", s.posterOverrides()).toString()
+            .put("count", items.length()).put("manual", items).put("webSites", s.webSites()).put("moved", s.moved()).put("hidden", s.hidden()).put("watched", s.watchedAll()).put("myApps", s.myApps()).put("domains", doms(c)).put("postersEs", s.postersEs).put("bandStremio", s.bandStremio).put("bandManual", s.bandManual).put("posterOv", s.posterOverrides()).toString()
     }
 
     fun saveAsync(c: Context, allowEmpty: Boolean = false) {
@@ -161,6 +161,7 @@ object Backup {
         val ov = s.posterOverrides()
         for (k in b.pov.keys()) if (!ov.has(k)) { s.setPosterOverrideRaw(k, b.pov.getString(k)); n++ }
         if (b.pesOn != null && b.pesOn != s.postersEs) { s.setPostersEsRaw(b.pesOn); n++ }
+        if ((b.bandS != null && b.bandS != s.bandStremio) || (b.bandM != null && b.bandM != s.bandManual)) { s.setBandsRaw(b.bandS, b.bandM); n++ }
         return n
     }
 }

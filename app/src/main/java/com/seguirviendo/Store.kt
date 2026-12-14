@@ -120,6 +120,35 @@ class Store(private val c: Context) {
         if (m != null && m.contains("Zoomaníacos")) p.edit().putString("m", m.replace("Zoomaníacos", "Zoowomaníacos")).apply()
     }
     // Drive (v45): dirección del script y clave que escribe el usuario dentro de la app.
+    // v47: banda TMDB/Trakt en las cajas incompletas, y qué se sabe de cada una (tm/tr: 1 sí, 0 no, -1 no se sabe).
+    var bandStremio: Boolean
+        get() = p.getBoolean("bs", true)
+        set(v) { p.edit().putBoolean("bs", v).apply(); Backup.saveAsync(c.applicationContext) }
+    var bandManual: Boolean
+        get() = p.getBoolean("bm", true)
+        set(v) { p.edit().putBoolean("bm", v).apply(); Backup.saveAsync(c.applicationContext) }
+    fun setBandsRaw(bs: Boolean?, bm: Boolean?) { val e = p.edit(); if (bs != null) e.putBoolean("bs", bs); if (bm != null) e.putBoolean("bm", bm); e.apply() }
+    class Chk(val tm: Int, val tr: Int, val t: Long)
+    fun chk(id: String): Chk? {
+        val v = c.getSharedPreferences("chk", 0).getString(id, null)?.split(",") ?: return null
+        return if (v.size == 3) Chk(v[0].toIntOrNull() ?: -1, v[1].toIntOrNull() ?: -1, v[2].toLongOrNull() ?: 0L) else null
+    }
+    fun setChk(id: String, tm: Int, tr: Int) { c.getSharedPreferences("chk", 0).edit().putString(id, "$tm,$tr,${System.currentTimeMillis()}").apply() }
+    // Una caja manual sin TMDB que ya apareció en TMDB: pasa a tener su código de TMDB, carátula, año y duración.
+    fun promoteManual(old: String, nid: String, poster: String, yr: String, rt: Int) {
+        val a = manual()
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            if (o.getString("id") != old) continue
+            o.put("id", nid).put("poster", poster)
+            if (yr.isNotBlank()) o.put("yr", yr)
+            if (rt > 0) o.put("rt", rt)
+        }
+        saveManual(a)
+        val op = opened(); if (op.has(old)) { p.edit().putString("o", op.put(nid, op.get(old)).also { it.remove(old) }.toString()).apply() }
+        val mv = moved(); if (mv.has(old)) { val x = mv.get(old); mv.remove(old); p.edit().putString("mv", mv.put(nid, x).toString()).apply() }
+        c.getSharedPreferences("chk", 0).edit().remove(old).apply()
+    }
     fun driveUrl(): String = p.getString("drv_url", "") ?: ""
     fun driveKey(): String = p.getString("drv_key", "") ?: ""
     fun setDrive(u: String, k: String) { p.edit().putString("drv_url", u.trim()).putString("drv_key", k.trim()).apply() }

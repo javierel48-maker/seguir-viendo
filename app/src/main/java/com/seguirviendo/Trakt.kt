@@ -88,6 +88,21 @@ object Trakt {
         return "El código venció"
     }
 
+    // ¿Trakt tiene este título? true/false; null si no se pudo saber (sin internet, sin permiso).
+    fun exists(s: Store, id: String, tv: Boolean): Boolean? {
+        if (!hasKeys(s)) return null
+        return try {
+            fun has(path: String): Boolean {
+                val r = raw("GET", path, null, s.trClient!!, null)
+                if (r.code == 404) return false
+                if (r.code >= 400) throw TraktHttp(r.code)
+                return JSONArray(r.body).length() > 0
+            }
+            if (id.startsWith("tt")) has("/search/imdb/$id?type=" + (if (tv) "show" else "movie")) || has("/search/imdb/$id?type=" + (if (tv) "movie" else "show"))
+            else { val n = id.drop(2).toIntOrNull() ?: return false; has("/search/tmdb/$n?type=" + (if (id.startsWith("mt")) "show" else "movie")) }
+        } catch (e: Exception) { null }
+    }
+
     // ---- Películas ----
     // true = quedó registrada como vista; false = Trakt no la tiene.
     fun markMovie(s: Store, tmdb: Int): Boolean {

@@ -111,9 +111,9 @@ class MainActivity : Activity() {
         btnAdd.setOnClickListener { startAdd() }
         btnMore.setOnClickListener {
             val tr = if (Trakt.connected(Store(this))) "Trakt: conectado (volver a conectar)" else "Conectar Trakt"
-            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Mis apps", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Marcar esta versión como segura", "Conectar Drive", "Estado de conexiones", if (Store(this).postersEs) "Carátulas: en español (tocá para inglés)" else "Carátulas: en inglés (tocá para español)", "Diagnóstico de arranque")) { _, w ->
+            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Mis apps", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Marcar esta versión como segura", "Conectar Drive", "Estado de conexiones", if (Store(this).postersEs) "Carátulas: en español (tocá para inglés)" else "Carátulas: en inglés (tocá para español)", "Banda TMDB/Trakt en cajas de Stremio: " + (if (Store(this).bandStremio) "Sí" else "No"), "Banda TMDB/Trakt en cajas manuales: " + (if (Store(this).bandManual) "Sí" else "No"), "Diagnóstico de arranque")) { _, w ->
                 when (w) {
-                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> myAppsDialog(); 8 -> wifiBackup(); 9 -> recoverHelp(); 10 -> markSafe(); 11 -> connectDrive(); 12 -> connectionsDialog(); 13 -> togglePosters()
+                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> myAppsDialog(); 8 -> wifiBackup(); 9 -> recoverHelp(); 10 -> markSafe(); 11 -> connectDrive(); 12 -> connectionsDialog(); 13 -> togglePosters(); 14 -> toggleBand(false); 15 -> toggleBand(true)
                     else -> AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(Diag.report(this)).setPositiveButton("Cerrar", null).show()
                 }
             }.show()
@@ -318,6 +318,17 @@ class MainActivity : Activity() {
     private fun ledge() = View(this).apply {
         background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFFE6CF9A.toInt(), 0xFFC9A96E.toInt(), 0xFF8A6D3B.toInt()))
         layoutParams = LinearLayout.LayoutParams(MP, dp(9))
+        foreground = object : android.graphics.drawable.Drawable() {   // v47: una línea fina marrón donde se apoyan las cajas, con un reflejo claro abajo
+            val pl = android.graphics.Paint()
+            override fun draw(cv: android.graphics.Canvas) {
+                val b = bounds
+                pl.color = 0xFF8C663A.toInt(); cv.drawRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.top + 2f, pl)
+                pl.color = 0xFFE8D6A6.toInt(); cv.drawRect(b.left.toFloat(), b.top + 2f, b.right.toFloat(), b.top + 3f, pl)
+            }
+            override fun setAlpha(a: Int) {}
+            override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+            @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        }
     }
 
     private fun stripU(w: Int) = w * 1.45f * 0.138f / 34f            // tamaño del reloj
@@ -326,7 +337,7 @@ class MainActivity : Activity() {
     private fun render(focusId: String? = null) {
         val es = Sync.entries
         counter.set(es)
-        val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left + it.item.year + (it.item.poster ?: "") }
+        val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left + it.item.year + (it.item.poster ?: "") + it.tm + it.tr }
         if (nsig == sig && covers.isNotEmpty()) return   // nada cambió: no se rearma (evita el pestañeo)
         sig = nsig
         shelf.removeAllViews(); covers.clear(); ledges.clear(); selIdx = -1
@@ -404,8 +415,11 @@ class MainActivity : Activity() {
         val area = FrameLayout(this).apply { setBackgroundColor(0xFF2A2F36.toInt()) }
         val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         area.addView(img, FrameLayout.LayoutParams(MP, MP))
+        val bandSt = Sync.band(e)
+        if (bandSt == 2) img.colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })   // en TMDB pero no en Trakt: blanco y negro
         if (x.poster != null) poster(x.poster, img)
-        else area.addView(tv(x.name, 11f, cream).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(MP, MP))
+        else area.addView(tv(x.name, 11f, cream).apply { gravity = if (bandSt != 0) (Gravity.TOP or Gravity.START) else Gravity.CENTER; if (bandSt != 0) { setPadding(dp(4), dp(4), dp(4), 0); maxWidth = (w * 0.62f).toInt() } }, FrameLayout.LayoutParams(MP, MP))
+        if (bandSt != 0) area.addView(BandView(this, e.tm, e.tr), FrameLayout.LayoutParams(MP, MP))
         content.addView(area, FrameLayout.LayoutParams(MP, posterH, Gravity.TOP))
         val bm0 = dp(2)   // margen negro de abajo
         Sync.badgeText(e)?.let { bt ->
@@ -689,6 +703,14 @@ class MainActivity : Activity() {
     private var bsrv: BackupServer? = null
 
     // v46: carátulas en español o en inglés (interruptor general) y carátula elegida a mano por caja.
+    private fun toggleBand(manual: Boolean) {
+        val s = Store(this)
+        val v = !(if (manual) s.bandManual else s.bandStremio)
+        if (manual) s.bandManual = v else s.bandStremio = v
+        toast("Banda en cajas " + (if (manual) "manuales" else "de Stremio") + ": " + (if (v) "Sí" else "No"))
+        if (v) sync("", "") else refreshLocal()
+    }
+
     private fun togglePosters() {
         val s = Store(this)
         if (!s.postersEs) {
@@ -943,9 +965,19 @@ class MainActivity : Activity() {
     private fun doSearch(key: String, q: String) {
         if (q.isBlank()) return
         thread {
-            try { val hits = Tmdb.search(key, q); runOnUiThread { showHits(hits) } }
+            try { val hits = Tmdb.search(key, q); runOnUiThread { if (hits.isEmpty()) askAddAnyway(q) else showHits(hits) } }
             catch (e: Exception) { runOnUiThread { Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show() } }
         }
+    }
+
+    // TMDB no la encuentra: se puede agregar igual (sin carátula, con la banda TMDB ✘ TRAKT ✘).
+    private fun askAddAnyway(q: String) {
+        AlertDialog.Builder(this).setTitle("No la encuentro en TMDB").setMessage("\"$q\" no aparece en TMDB. ¿Agregar igual?")
+            .setPositiveButton("Sí") { _, _ ->
+                AlertDialog.Builder(this).setTitle("¿Es película o serie?")
+                    .setItems(arrayOf("Película", "Serie")) { _, i -> pickApp(Tmdb.Hit(-1, q, "", "", i == 1, null)) }
+                    .setNegativeButton("Salir", null).show()
+            }.setNegativeButton("No", null).show()
     }
 
     private fun showHits(h: List<Tmdb.Hit>, onPick: (Tmdb.Hit) -> Unit = { pickApp(it) }) {
@@ -1099,19 +1131,22 @@ class MainActivity : Activity() {
         if (lleno()) return
         val key = Store(this).tmdbKey
         thread {
-            val inf = try { if (key.isNullOrBlank()) Tmdb.Info(0, hit.year) else Tmdb.info(key, hit.id, hit.tv) } catch (e: Exception) { Tmdb.Info(0, hit.year) }
-            Store(this).addManual(JSONObject().put("id", (if (hit.tv) "mt" else "mm") + hit.id).put("name", hit.title)
+            val inf = try { if (key.isNullOrBlank() || hit.id < 0) Tmdb.Info(0, hit.year) else Tmdb.info(key, hit.id, hit.tv) } catch (e: Exception) { Tmdb.Info(0, hit.year) }
+            val unk = hit.id < 0
+            val nid = if (unk) "mxa" + (System.currentTimeMillis() / 1000) else (if (hit.tv) "mt" else "mm") + hit.id
+            Store(this).addManual(JSONObject().put("id", nid).put("name", hit.title)
                 .put("type", if (hit.tv) "series" else "movie").put("poster", hit.poster ?: "")
                 .put("pkg", pkg).put("label", label).put("rt", if (inf.runtime > 0) inf.runtime else -1)
                 .put("yr", inf.year.ifBlank { hit.year }).put("last", System.currentTimeMillis())
                 .also { o -> if (site.isNotBlank()) o.put("wsite", site) })
             val st = Store(this)
-            if (hit.tv && Trakt.connected(st)) {   // serie nueva: el capítulo que dice Trakt; si no figura, queda solo "Serie"
+            if (hit.tv && hit.id >= 0 && Trakt.connected(st)) {   // serie nueva: el capítulo que dice Trakt; si no figura, queda solo "Serie"
                 try {
                     val tid = Trakt.showId(st, hit.id)
                     if (tid != null) { val pr = Trakt.progress(st, tid.toString()); st.setNext("mt" + hit.id, tid, pr.next?.first ?: 0, pr.next?.second ?: 0, pr.left) }
                 } catch (x: Exception) { }
             }
+            try { Sync.checkBands(st, listOf(Item(nid, hit.title, if (hit.tv) "series" else "movie", null, null, 0L, 0L, 0L, hit.year))) } catch (x: Exception) { }
             refreshLocal()
         }
     }
@@ -1188,6 +1223,17 @@ class MainActivity : Activity() {
             bar.visibility = View.VISIBLE; bar.progress = (x.offset * 1000 / x.duration).toInt().coerceIn(0, 1000)
             info3.text = "Minuto ${x.offset / 60000} de ${x.duration / 60000} (-${maxOf(0L, (x.duration - x.offset) / 60000)})"
         } else { bar.visibility = View.INVISIBLE; info3.text = "" }
+        val bs = Sync.band(e)
+        if (bs != 0) {   // lo mismo que dice la banda: celeste; gris si la carátula está en blanco y negro; tilde verde / cruz roja
+            val sb = android.text.SpannableStringBuilder()
+            if (info3.text.isNotEmpty()) sb.append(info3.text).append(" · ")
+            val txtC = if (bs == 2) 0xFFAAAAAA.toInt() else 0xFFA5ECFC.toInt()
+            fun part(t: String, col: Int) { val a = sb.length; sb.append(t); sb.setSpan(ForegroundColorSpan(col), a, sb.length, 0) }
+            fun mk(ok: Boolean) = part(if (ok) "✔" else "✘", if (ok) 0xFF4CAF50.toInt() else 0xFFE53935.toInt())
+            part("TMDB ", txtC); mk(e.tm == 1)
+            if (e.tr != -1) { part("  TRAKT ", txtC); mk(e.tr == 1) }
+            info3.text = sb
+        }
     }
 
     // Las portadas se guardan en el disco: al arrancar se leen de ahí, sin esperar a internet. Si falla, reintenta.
