@@ -122,12 +122,12 @@ class Store(private val c: Context) {
     // Drive (v45): dirección del script y clave que escribe el usuario dentro de la app.
     // v47: banda TMDB/Trakt en las cajas incompletas, y qué se sabe de cada una (tm/tr: 1 sí, 0 no, -1 no se sabe).
     var bandStremio: Boolean
-        get() = p.getBoolean("bs", true)
-        set(v) { p.edit().putBoolean("bs", v).apply(); Backup.saveAsync(c.applicationContext) }
+        get() = p.getBoolean("band_st", true)
+        set(v) { p.edit().putBoolean("band_st", v).apply(); Backup.saveAsync(c.applicationContext) }
     var bandManual: Boolean
-        get() = p.getBoolean("bm", true)
-        set(v) { p.edit().putBoolean("bm", v).apply(); Backup.saveAsync(c.applicationContext) }
-    fun setBandsRaw(bs: Boolean?, bm: Boolean?) { val e = p.edit(); if (bs != null) e.putBoolean("bs", bs); if (bm != null) e.putBoolean("bm", bm); e.apply() }
+        get() = p.getBoolean("band_man", true)
+        set(v) { p.edit().putBoolean("band_man", v).apply(); Backup.saveAsync(c.applicationContext) }
+    fun setBandsRaw(bs: Boolean?, bm: Boolean?) { val e = p.edit(); if (bs != null) e.putBoolean("band_st", bs); if (bm != null) e.putBoolean("band_man", bm); e.apply() }
     class Chk(val tm: Int, val tr: Int, val t: Long)
     fun chk(id: String): Chk? {
         val v = c.getSharedPreferences("chk", 0).getString(id, null)?.split(",") ?: return null
