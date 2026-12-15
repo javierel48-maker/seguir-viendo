@@ -3,7 +3,7 @@ android {
     namespace = "com.seguirviendo"
     signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
     compileSdk = 34
-    defaultConfig { applicationId = "com.seguirviendo"; minSdk = 26; targetSdk = 34; versionCode = 49; versionName = "v47c" }
+    defaultConfig { applicationId = "com.seguirviendo"; minSdk = 26; targetSdk = 34; versionCode = 51; versionName = "v48" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

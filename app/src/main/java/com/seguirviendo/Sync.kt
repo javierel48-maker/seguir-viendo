@@ -16,9 +16,9 @@ object Sync {
 
     // "(1976)" o "(1959-1964)": sin guiones sueltos al principio ni al final.
     // Texto del sticker: null = sin sticker, "" = pantalla vacía, "-7" = faltan 7.
-    // Banda TMDB/Trakt: 0 = ninguna, 1 = no está en TMDB, 2 = está en TMDB pero no en Trakt (carátula en blanco y negro).
-    fun band(e: Entry): Int = if (e.tm == 0) 1 else if (e.tm == 1 && e.tr == 0) 2 else 0
-    private fun isManualId(id: String) = id.length > 2 && id.startsWith("m") && id[1] in "mtx"
+    // Círculos de las cajas manuales: "t" = falta TMDB (arriba a la izquierda), "k" = falta Trakt (arriba a la derecha).
+    fun stk(e: Entry): String = if (!isManualId(e.item.id)) "" else (if (e.tm == 0) "t" else "") + (if (e.tr == 0) "k" else "")
+    fun isManualId(id: String) = id.length > 2 && id.startsWith("m") && id[1] in "mtx"
     fun badgeText(e: Entry): String? = when { e.left == -2 || e.left == 0 -> null; e.left < 0 -> ""; else -> "-${e.left}" }
 
     fun fmtYear(y: String): String {
@@ -125,45 +125,32 @@ object Sync {
     }
 
 
-    // Pasada 4: ¿está en TMDB y en Trakt? Hasta 12 por vez. Lo completo no se vuelve a mirar; lo incompleto, una vez por día.
-    // Una caja manual sin TMDB se vuelve a buscar por nombre: si aparece, se completa sola (carátula, año, duración).
+    // Pasada 4: ¿la caja manual está en TMDB y en Trakt? Hasta 12 por vez. Lo completo no se vuelve a mirar; lo incompleto, una vez por día.
+    // Una caja sin TMDB se busca por nombre (y año si lo hay): si aparece, se deja guardada la coincidencia y la app le pregunta al usuario.
     fun checkBands(s: Store, items: List<Item>): Boolean {
+        if (!s.stickers) return false
         val tk = s.tmdbKey; val trOk = Trakt.hasKeys(s)
         var n = 0; var changed = false
         for (x in items) {
             if (n >= 12) break
-            val man = isManualId(x.id)
-            if (!man && !x.id.startsWith("tt")) continue
-            if (man && !s.bandManual) continue
-            if (!man && !s.bandStremio) continue
+            if (!isManualId(x.id)) continue
             val cur = s.chk(x.id)
             if (cur != null && cur.tm == 1 && cur.tr == 1) continue
             val old = System.currentTimeMillis() - (cur?.t ?: 0L) > 24 * 3600 * 1000L
-            val moreKnown = cur != null && ((cur.tr == -1 && trOk) || (cur.tm == -1 && !tk.isNullOrBlank()))
+            val moreKnown = cur != null && cur.tr == -1 && trOk
             if (cur != null && !old && !moreKnown) continue
             n++
             try {
                 val tv = x.type != "movie"
-                var id = x.id
-                var tm = -1
-                if (id.startsWith("mx")) {
-                    tm = 0
-                    if (!tk.isNullOrBlank()) {
-                        val hit = Tmdb.search(tk, x.name).firstOrNull { it.tv == tv && (it.title.equals(x.name, true) || it.english.equals(x.name, true)) }
-                        if (hit != null) {
-                            val inf = try { Tmdb.info(tk, hit.id, hit.tv) } catch (e: Exception) { Tmdb.Info(0, hit.year) }
-                            val nid = (if (hit.tv) "mt" else "mm") + hit.id
-                            s.promoteManual(id, nid, hit.poster ?: "", inf.year.ifBlank { hit.year }, inf.runtime)
-                            id = nid; tm = 1; changed = true
-                        }
-                    }
-                } else if (id.startsWith("mm") || id.startsWith("mt")) tm = 1
-                else if (!tk.isNullOrBlank()) tm = if (Tmdb.tmdbIdOf(tk, id, tv) != null) 1 else 0
-                var tr = -1
-                if (trOk) {
-                    tr = if (id.startsWith("mx")) 0 else when (Trakt.exists(s, id, tv)) { true -> 1; false -> 0; null -> -1 }
+                val id = x.id
+                val tm = if (id.startsWith("mx")) 0 else 1
+                if (id.startsWith("mx") && !tk.isNullOrBlank() && s.suggest(id) == null) {
+                    val q = x.name + (if (Regex("^(19|20)\\d\\d").containsMatchIn(x.year)) " " + x.year.take(4) else "")
+                    val hits = Tmdb.search(tk, q)
+                    val hit = hits.firstOrNull { it.tv == tv && (it.title.equals(x.name, true) || it.english.equals(x.name, true)) }
+                    if (hit != null) s.setSuggest(id, hit.id, hit.tv, hit.title, hit.year, hit.poster)
                 }
-                if (tm == -1 && tr == -1 && cur == null) continue
+                val tr = if (!trOk) -1 else if (id.startsWith("mx")) 0 else when (Trakt.exists(s, id, tv)) { true -> 1; false -> 0; null -> -1 }
                 if (cur == null || cur.tm != tm || cur.tr != tr) changed = true
                 s.setChk(id, tm, tr)
             } catch (e: Exception) { }
@@ -203,7 +190,7 @@ object Sync {
             val yr = fmtYear(x.year).let { if (it.isEmpty()) "" else " $it" }
             val left = if (x.type != "series") -2 else if (m != null) (mleft[x.id] ?: -1) else (lc.optJSONObject(x.id)?.optInt("n", -1) ?: -1)   // -2 sin sticker, -1 pantalla vacía, 0 vista entera
             val es = s.esTitle(x.id).let { if (it.isNullOrBlank()) "" else " ($it)" }   // título en español, si ya se buscó
-            val on = if (isManualId(x.id)) s.bandManual else if (x.id.startsWith("tt")) s.bandStremio else false
+            val on = isManualId(x.id) && s.stickers
             val ck = try { if (on) s.chk(x.id) else null } catch (e: Throwable) { null }
             Entry(x, "C", "${x.name} ($svc)", "${x.name}$es$yr$ep ($svc)", m?.first, left, ck?.tm ?: -1, ck?.tr ?: -1)
         }
@@ -230,9 +217,10 @@ object Sync {
                 if (parts != null && parts.size >= 3) b.setDescription("Temporada ${parts[1]} · Episodio ${parts[2]}")
                 val bt = badgeText(e)
                 val nq = (if (bt == null) "" else "&n=" + (if (bt.isEmpty()) "-1" else e.left.toString())) + (if (Regex("\\d{4}").containsMatchIn(x.year)) "&y=" + Uri.encode(x.year) else "")
-                val bd = if (band(e) != 0) "&b=" + e.tm + (if (e.tr < 0) "n" else e.tr.toString()) else ""
+                val fl = stk(e)
+                val bd = if (fl.isNotEmpty()) "&f=$fl" else ""
                 val pu = x.poster ?: "none"
-                b.setPosterArtUri(Uri.parse("content://com.seguirviendo.posters/p.png?v=16$nq$bd&t=" + Uri.encode(x.name.take(60)) + "&u=" + Uri.encode(pu)))
+                b.setPosterArtUri(Uri.parse("content://com.seguirviendo.posters/p.png?v=17$nq$bd&t=" + Uri.encode(x.name.take(60)) + "&u=" + Uri.encode(pu)))
                 if (c.contentResolver.insert(TvContractCompat.PreviewPrograms.CONTENT_URI, b.build().toContentValues()) != null) n++
             }
             s.pubSig = sigNow; s.pubTime = System.currentTimeMillis()

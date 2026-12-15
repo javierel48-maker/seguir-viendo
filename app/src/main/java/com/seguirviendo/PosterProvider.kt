@@ -23,12 +23,12 @@ class PosterProvider : ContentProvider() {
         val ctx = context!!
         val nq = uri.getQueryParameter("n")?.toIntOrNull()   // null = sin sticker, -1 = pantalla vacía, N = faltan N capítulos
         val yr = uri.getQueryParameter("y") ?: ""
-        val bd = uri.getQueryParameter("b") ?: ""   // banda TMDB/Trakt: "0n", "00", "10"… (tm + tr; n = no se sabe)
+        val bd = uri.getQueryParameter("f") ?: ""   // círculos: "t" = falta TMDB, "k" = falta Trakt
         val tt = if (src == "none") (uri.getQueryParameter("t") ?: "") else ""
-        val f = File(ctx.cacheDir, "pv16_" + src.hashCode() + "_" + (nq ?: "x") + "_" + yr.hashCode() + "_" + bd + "_" + tt.hashCode() + ".png")
+        val f = File(ctx.cacheDir, "pv17_" + src.hashCode() + "_" + (nq ?: "x") + "_" + yr.hashCode() + "_" + bd + "_" + tt.hashCode() + ".png")
         if (!f.exists()) {
             try {
-                val poster = if (src == "none") blank(tt) else {
+                val poster = if (src == "none") null else {
                     val conn = URL(src.replaceFirst("http://", "https://")).openConnection()
                     conn.connectTimeout = 10000
                     conn.readTimeout = 15000
@@ -72,24 +72,28 @@ class PosterProvider : ContentProvider() {
                 // póster pegado debajo de la tapita: margen arriba 52; abajo termina donde empieza el borde gris del casete
                 val topM = 52f; val botM = 13f
                 var h = 360f - topM - botM
-                var w = poster.width * h / poster.height
-                if (w > 400f) { w = 400f; h = w * poster.height / poster.width }
+                var w = if (poster != null) poster.width * h / poster.height else 197f
+                if (poster != null && w > 400f) { w = 400f; h = w * poster.height / poster.width }
                 val left = (640f - w) / 2f
                 val top = topM + (360f - topM - botM - h) / 2f
-                val sh = Paint()
-                sh.color = 0xFF000000.toInt()
-                for ((grow, alpha) in listOf(4f to 25, 2.5f to 40, 1f to 60)) {
-                    sh.alpha = alpha
-                    c.drawRect(left - grow + 1f, top + 3f - grow / 2f, left + w + grow + 1f, top + h + 3f + grow, sh)
+                if (poster != null) {
+                    val sh = Paint()
+                    sh.color = 0xFF000000.toInt()
+                    for ((grow, alpha) in listOf(4f to 25, 2.5f to 40, 1f to 60)) {
+                        sh.alpha = alpha
+                        c.drawRect(left - grow + 1f, top + 3f - grow / 2f, left + w + grow + 1f, top + h + 3f + grow, sh)
+                    }
+                    val border = Paint()
+                    border.color = 0xFFF4F1E8.toInt()
+                    c.drawRect(left - 3f, top - 3f, left + w + 3f, top + h + 3f, border)
+                    c.drawBitmap(poster, null, RectF(left, top, left + w, top + h), Paint(Paint.FILTER_BITMAP_FLAG))
+                } else {
+                    // sin carátula: la etiqueta con el nombre, a mano, justo del tamaño de la etiqueta dibujada en el casete (entre las ventanitas)
+                    val lb = Sticker.nameBitmap(tt, 116, 163); val m = Sticker.margin(163)
+                    c.drawBitmap(lb, (262 - m).toFloat(), (114 - m).toFloat(), Paint(Paint.FILTER_BITMAP_FLAG))
                 }
-                val border = Paint()
-                border.color = 0xFFF4F1E8.toInt()
-                c.drawRect(left - 3f, top - 3f, left + w + 3f, top + h + 3f, border)
-                val pp = Paint(Paint.FILTER_BITMAP_FLAG)
-                val tmB = bd.getOrNull(0); val trB = bd.getOrNull(1)
-                if (tmB == '1' && trB == '0') pp.colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })   // está en TMDB pero no en Trakt: blanco y negro
-                c.drawBitmap(poster, null, RectF(left, top, left + w, top + h), pp)
-                if (bd.length >= 2) Band.draw(c, left, top, w, h, if (tmB == '1') 1 else 0, when (trB) { '1' -> 1; '0' -> 0; else -> -1 })
+                if (bd.contains('t')) Circ.draw(c, 60f, 104f, 44f, true)
+                if (bd.contains('k')) Circ.draw(c, 580f, 104f, 44f, false)
                 if (nq != null) {   // sticker sobre el casete, a la derecha del póster, abajo (no tapa la carátula)
                     val txt = if (nq < 0) "" else "-$nq"
                     var u = 360f * 0.26f / 34f
@@ -113,18 +117,6 @@ class PosterProvider : ContentProvider() {
             } catch (e: Exception) { throw FileNotFoundException() }
         }
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
-    }
-
-    // Póster vacío con el título arriba a la izquierda (cajas sin carátula).
-    private fun blank(title: String): Bitmap {
-        val b = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888)
-        val c = Canvas(b)
-        c.drawColor(0xFF2A2F36.toInt())
-        val p = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG); p.color = 0xFFFAF3DE.toInt(); p.textSize = 22f
-        p.typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
-        val l = android.text.StaticLayout(title, p, 120, android.text.Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false)
-        c.save(); c.translate(10f, 12f); l.draw(c); c.restore()
-        return b
     }
 
     override fun query(uri: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?): Cursor? = null

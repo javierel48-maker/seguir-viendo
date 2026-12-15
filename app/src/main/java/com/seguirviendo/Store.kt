@@ -121,13 +121,30 @@ class Store(private val c: Context) {
     }
     // Drive (v45): dirección del script y clave que escribe el usuario dentro de la app.
     // v47: banda TMDB/Trakt en las cajas incompletas, y qué se sabe de cada una (tm/tr: 1 sí, 0 no, -1 no se sabe).
-    var bandStremio: Boolean
-        get() = p.getBoolean("band_st", true)
-        set(v) { p.edit().putBoolean("band_st", v).apply(); Backup.saveAsync(c.applicationContext) }
-    var bandManual: Boolean
-        get() = p.getBoolean("band_man", true)
-        set(v) { p.edit().putBoolean("band_man", v).apply(); Backup.saveAsync(c.applicationContext) }
-    fun setBandsRaw(bs: Boolean?, bm: Boolean?) { val e = p.edit(); if (bs != null) e.putBoolean("band_st", bs); if (bm != null) e.putBoolean("band_man", bm); e.apply() }
+    // v48: círculos "Falta TMDB" / "Falta Trakt" en las cajas manuales (se pueden sacar desde Más…).
+    var stickers: Boolean
+        get() = p.getBoolean("stk_falta", true)
+        set(v) { p.edit().putBoolean("stk_falta", v).apply(); Backup.saveAsync(c.applicationContext) }
+    fun setStickersRaw(v: Boolean) { p.edit().putBoolean("stk_falta", v).apply() }
+    // Coincidencias que TMDB encontró para una caja que se agregó sin TMDB: se le pregunta al usuario antes de actualizar.
+    private fun sugPrefs() = c.getSharedPreferences("sug", 0)
+    fun suggest(id: String): JSONObject? = sugPrefs().getString(id, null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
+    fun setSuggest(id: String, tmdb: Int, tv: Boolean, title: String, year: String, poster: String?) {
+        sugPrefs().edit().putString(id, JSONObject().put("t", tmdb).put("tv", tv).put("ti", title).put("y", year).put("po", poster ?: "").put("d", false).toString()).apply()
+    }
+    fun declineSuggest(id: String) { suggest(id)?.let { sugPrefs().edit().putString(id, it.put("d", true).toString()).apply() } }
+    fun clearSuggest(id: String) { sugPrefs().edit().remove(id).apply() }
+    fun pendingSuggestions(): List<Pair<String, JSONObject>> {
+        val out = ArrayList<Pair<String, JSONObject>>()
+        val a = manual()
+        for (i in 0 until a.length()) {
+            val id = a.getJSONObject(i).optString("id")
+            if (!id.startsWith("mx")) continue
+            val o = suggest(id) ?: continue
+            if (!o.optBoolean("d", false)) out.add(id to o)
+        }
+        return out
+    }
     class Chk(val tm: Int, val tr: Int, val t: Long)
     fun chk(id: String): Chk? {
         val v = c.getSharedPreferences("chk", 0).getString(id, null)?.split(",") ?: return null
@@ -135,12 +152,13 @@ class Store(private val c: Context) {
     }
     fun setChk(id: String, tm: Int, tr: Int) { c.getSharedPreferences("chk", 0).edit().putString(id, "$tm,$tr,${System.currentTimeMillis()}").apply() }
     // Una caja manual sin TMDB que ya apareció en TMDB: pasa a tener su código de TMDB, carátula, año y duración.
-    fun promoteManual(old: String, nid: String, poster: String, yr: String, rt: Int) {
+    fun promoteManual(old: String, nid: String, poster: String, yr: String, rt: Int, tv: Boolean, name: String? = null) {
         val a = manual()
         for (i in 0 until a.length()) {
             val o = a.getJSONObject(i)
             if (o.getString("id") != old) continue
-            o.put("id", nid).put("poster", poster)
+            o.put("id", nid).put("poster", poster).put("type", if (tv) "series" else "movie")
+            if (!name.isNullOrBlank()) o.put("name", name)
             if (yr.isNotBlank()) o.put("yr", yr)
             if (rt > 0) o.put("rt", rt)
         }
@@ -148,6 +166,9 @@ class Store(private val c: Context) {
         val op = opened(); if (op.has(old)) { p.edit().putString("o", op.put(nid, op.get(old)).also { it.remove(old) }.toString()).apply() }
         val mv = moved(); if (mv.has(old)) { val x = mv.get(old); mv.remove(old); p.edit().putString("mv", mv.put(nid, x).toString()).apply() }
         c.getSharedPreferences("chk", 0).edit().remove(old).apply()
+        clearSuggest(old)
+        val w = watched(old); if (w.length() > 0 && old != nid) { putWatched(nid, w); seenPrefs().edit().remove(old).apply() }
+        val ov = posterOverrides(); if (ov.has(old)) { ov.remove(old); p.edit().putString("pov", ov.toString()).apply() }
     }
     fun driveUrl(): String = p.getString("drv_url", "") ?: ""
     fun driveKey(): String = p.getString("drv_key", "") ?: ""

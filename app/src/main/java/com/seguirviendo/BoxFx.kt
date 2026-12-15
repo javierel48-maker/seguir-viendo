@@ -15,7 +15,7 @@ class BoxFx(c: Context) : View(c) {
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
         val e = w * 0.094f
-        p.shader = LinearGradient(0f, 0f, e, 0f, intArrayOf(0x96000000.toInt(), 0x5A000000, 0x20000000, 0x00000000), floatArrayOf(0f, 0.3f, 0.65f, 1f), Shader.TileMode.CLAMP)
+        p.shader = LinearGradient(0f, 0f, e, 0f, intArrayOf(0xAA000000.toInt(), 0x60000000, 0x22000000, 0x00000000), floatArrayOf(0f, 0.3f, 0.65f, 1f), Shader.TileMode.CLAMP)
         cv.drawRect(0f, 0f, e, h, p)
         p.shader = LinearGradient(w, 0f, w - e, 0f, intArrayOf(0xAA000000.toInt(), 0x60000000, 0x22000000, 0x00000000), floatArrayOf(0f, 0.3f, 0.65f, 1f), Shader.TileMode.CLAMP)
         cv.drawRect(w - e, 0f, w, h, p)

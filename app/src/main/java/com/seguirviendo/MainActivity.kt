@@ -124,9 +124,9 @@ class MainActivity : Activity() {
         btnAdd.setOnClickListener { startAdd() }
         btnMore.setOnClickListener {
             val tr = if (Trakt.connected(Store(this))) "Trakt: conectado (volver a conectar)" else "Conectar Trakt"
-            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Mis apps", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Marcar esta versión como segura", "Conectar Drive", "Estado de conexiones", if (Store(this).postersEs) "Carátulas: en español (tocá para inglés)" else "Carátulas: en inglés (tocá para español)", "Banda TMDB/Trakt en cajas de Stremio: " + (if (Store(this).bandStremio) "Sí" else "No"), "Banda TMDB/Trakt en cajas manuales: " + (if (Store(this).bandManual) "Sí" else "No"), "Diagnóstico de arranque")) { _, w ->
+            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Mis apps", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Marcar esta versión como segura", "Conectar Drive", "Estado de conexiones", if (Store(this).postersEs) "Carátulas: en español (tocá para inglés)" else "Carátulas: en inglés (tocá para español)", "Círculos Falta TMDB/Trakt en cajas manuales: " + (if (Store(this).stickers) "Sí" else "No"), "Diagnóstico de arranque")) { _, w ->
                 when (w) {
-                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> myAppsDialog(); 8 -> wifiBackup(); 9 -> recoverHelp(); 10 -> markSafe(); 11 -> connectDrive(); 12 -> connectionsDialog(); 13 -> togglePosters(); 14 -> toggleBand(false); 15 -> toggleBand(true)
+                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> myAppsDialog(); 8 -> wifiBackup(); 9 -> recoverHelp(); 10 -> markSafe(); 11 -> connectDrive(); 12 -> connectionsDialog(); 13 -> togglePosters(); 14 -> toggleStickers()
                     else -> AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(Diag.report(this)).setPositiveButton("Cerrar", null).show()
                 }
             }.show()
@@ -333,20 +333,10 @@ class MainActivity : Activity() {
         info2.text = ""; info3.text = ""; bar.visibility = View.INVISIBLE
     }
 
-    private fun ledge() = View(this).apply {
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFFE6CF9A.toInt(), 0xFFC9A96E.toInt(), 0xFF8A6D3B.toInt()))
-        layoutParams = LinearLayout.LayoutParams(MP, dp(9))
-        foreground = object : android.graphics.drawable.Drawable() {   // v47: una línea fina marrón donde se apoyan las cajas, con un reflejo claro abajo
-            val pl = android.graphics.Paint()
-            override fun draw(cv: android.graphics.Canvas) { try {
-                val b = bounds
-                pl.color = 0xFF8C663A.toInt(); cv.drawRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.top + 2f, pl)
-                pl.color = 0xFFE8D6A6.toInt(); cv.drawRect(b.left.toFloat(), b.top + 2f, b.right.toFloat(), b.top + 3f, pl)
-            } catch (x: Throwable) { } }
-            override fun setAlpha(a: Int) {}
-            override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
-            @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
-        }
+    // v48: repisa sin línea; con sombra suave debajo y una sombrita de contacto bajo cada caja.
+    private fun ledge(present: List<Boolean>, w: Int, gap: Int) = View(this).apply {
+        background = LedgeDrawable(w, gap, present, resources.displayMetrics.density)
+        layoutParams = LinearLayout.LayoutParams(MP, dp(17))
     }
 
     private fun stripU(w: Int) = w * 1.45f * 0.138f / 34f            // tamaño del reloj
@@ -367,7 +357,7 @@ class MainActivity : Activity() {
         for (r in 0 until rows) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false
-                gravity = Gravity.BOTTOM or Gravity.START; setPadding(0, if (r == 0) dp(22) else dp(16), 0, 0)
+                gravity = Gravity.BOTTOM or Gravity.START; setPadding(0, if (r == 0) dp(22) else dp(8), 0, 0)
             }
             for (c in 0 until COLS) {
                 val i = r * COLS + c
@@ -375,14 +365,14 @@ class MainActivity : Activity() {
                 if (i < es.size) { val v = cover(es[i], i, w, h); covers.add(v); row.addView(v, lp) }
                 else row.addView(View(this), lp)   // lugar vacío: no se dibuja ninguna caja
             }
-            shelf.addView(row, LinearLayout.LayoutParams(MP, WC)); val lg = ledge(); ledges.add(lg); shelf.addView(lg)
+            shelf.addView(row, LinearLayout.LayoutParams(MP, WC)); val lg = ledge((0 until COLS).map { r * COLS + it < es.size }, w, gap); ledges.add(lg); shelf.addView(lg)
         }
         if (es.isEmpty()) showEmpty() else {
             val fi = if (focusId != null) es.indexOfFirst { it.item.id == focusId } else -1
             val k = if (fi >= 0) fi else 0
             covers[k].requestFocus(); showInfo(es[k])
         }
-        shelf.post { updateClip() }
+        shelf.post { updateClip(); offerSuggestion() }
     }
 
     private fun coverBg(f: Boolean, mv: Boolean = false) = GradientDrawable().apply {
@@ -433,11 +423,23 @@ class MainActivity : Activity() {
         val area = FrameLayout(this).apply { setBackgroundColor(0xFF2A2F36.toInt()) }
         val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         area.addView(img, FrameLayout.LayoutParams(MP, MP))
-        val bandSt = try { Sync.band(e) } catch (x: Throwable) { 0 }
-        if (bandSt == 2) img.colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) })   // en TMDB pero no en Trakt: blanco y negro
+        val black = x.id.startsWith("mx") && x.poster == null
         if (x.poster != null) poster(x.poster, img)
-        else area.addView(tv(x.name, 11f, cream).apply { gravity = if (bandSt != 0) (Gravity.TOP or Gravity.START) else Gravity.CENTER; if (bandSt != 0) { setPadding(dp(4), dp(4), dp(4), 0); maxWidth = (w * 0.62f).toInt() } }, FrameLayout.LayoutParams(MP, MP))
-        if (bandSt != 0) area.addView(BandView(this, e.tm, e.tr), FrameLayout.LayoutParams(MP, MP))
+        else if (black) {
+            // caja que no está en TMDB: fondo negro y el nombre en una etiqueta escrita a mano, un poco arriba de la mitad
+            area.setBackgroundColor(0xFF000000.toInt())
+            val lw = ((w - dp(4)) * 0.86f).toInt(); val lh = (posterH * 0.32f).toInt()
+            val lbm = Sticker.nameBitmap(x.name, lw * 2, lh * 2); val lm = Sticker.margin(lh * 2) / 2f
+            area.addView(ImageView(this).apply { setImageBitmap(lbm); scaleType = ImageView.ScaleType.FIT_XY },
+                FrameLayout.LayoutParams(lw + (2 * lm).toInt(), lh + (2 * lm).toInt(), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (posterH * 0.47f - lh / 2f - lm).toInt() })
+        }
+        else area.addView(tv(x.name, 11f, cream).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(MP, MP))
+        val stk = Sync.stk(e)
+        if (stk.isNotEmpty()) {   // círculos "Falta TMDB" (arriba a la izquierda) y "Falta Trakt" (arriba a la derecha)
+            val d = ((w - dp(4)) * 0.36f).toInt(); val mg = dp(3)
+            if (stk.contains('t')) area.addView(CircleView(this, true), FrameLayout.LayoutParams(d, d, Gravity.TOP or Gravity.START).apply { leftMargin = mg; topMargin = mg })
+            if (stk.contains('k')) area.addView(CircleView(this, false), FrameLayout.LayoutParams(d, d, Gravity.TOP or Gravity.END).apply { rightMargin = mg; topMargin = mg })
+        }
         content.addView(area, FrameLayout.LayoutParams(MP, posterH, Gravity.TOP))
         val bm0 = dp(2)   // margen negro de abajo
         Sync.badgeText(e)?.let { bt ->
@@ -475,6 +477,7 @@ class MainActivity : Activity() {
         }
         opts.add("Cambiar dónde la veo"); acts.add { changeWhere(e) }
         opts.add("Cambiar carátula"); acts.add { changeCover(e) }
+        if (manual && Sync.isManualId(e.item.id)) { opts.add("Vincular a TMDB…"); acts.add { linkTmdb(e) } }
         opts.add("Mover"); acts.add { startMove(e) }
         opts.add("Borrar de la estantería"); acts.add { removeEntry(e) }
         opts.add("Salir"); acts.add { }
@@ -721,11 +724,11 @@ class MainActivity : Activity() {
     private var bsrv: BackupServer? = null
 
     // v46: carátulas en español o en inglés (interruptor general) y carátula elegida a mano por caja.
-    private fun toggleBand(manual: Boolean) {
+    private fun toggleStickers() {
         val s = Store(this)
-        val v = !(if (manual) s.bandManual else s.bandStremio)
-        if (manual) s.bandManual = v else s.bandStremio = v
-        toast("Banda en cajas " + (if (manual) "manuales" else "de Stremio") + ": " + (if (v) "Sí" else "No"))
+        val v = !s.stickers
+        s.stickers = v
+        toast("Círculos Falta TMDB/Trakt: " + (if (v) "Sí" else "No"))
         if (v) sync("", "") else refreshLocal()
     }
 
@@ -988,14 +991,91 @@ class MainActivity : Activity() {
         }
     }
 
-    // TMDB no la encuentra: se puede agregar igual (sin carátula, con la banda TMDB ✘ TRAKT ✘).
+    // TMDB no la encuentra: se puede agregar igual (caja negra con el nombre a mano y los círculos Falta TMDB / Falta Trakt).
     private fun askAddAnyway(q: String) {
         AlertDialog.Builder(this).setTitle("No la encuentro en TMDB").setMessage("\"$q\" no aparece en TMDB. ¿Agregar igual?")
             .setPositiveButton("Sí") { _, _ ->
                 AlertDialog.Builder(this).setTitle("¿Es película o serie?")
-                    .setItems(arrayOf("Película", "Serie")) { _, i -> pickApp(Tmdb.Hit(-1, q, "", "", i == 1, null)) }
+                    .setItems(arrayOf("Película", "Serie")) { _, i -> askYear(q, i == 1) }
                     .setNegativeButton("Salir", null).show()
             }.setNegativeButton("No", null).show()
+    }
+
+    private fun askYear(q: String, tv: Boolean) {
+        val input = EditText(this).apply { hint = "Año (opcional, ej. 2026)"; inputType = InputType.TYPE_CLASS_NUMBER; setSingleLine() }
+        val dlg = AlertDialog.Builder(this).setTitle("¿De qué año es?").setView(input)
+            .setPositiveButton("Seguir") { _, _ ->
+                val y = Regex("(19|20)\\d\\d").find(input.text.toString())?.value ?: ""
+                pickApp(Tmdb.Hit(-1, q, "", y, tv, null))
+            }.setNegativeButton("Salir", null).create()
+        dlg.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dlg.setOnShowListener { input.postDelayed({ showKb(input) }, 300) }
+        input.setOnKeyListener { _, code, ev -> if (code == KeyEvent.KEYCODE_DPAD_CENTER) { if (ev.action == KeyEvent.ACTION_UP) showKb(input); true } else false }
+        dlg.show()
+    }
+
+    // Vincular una caja manual con el título correcto de TMDB (si la app se equivocó, o si querés hacerlo más adelante).
+    private fun linkTmdb(e: Entry) {
+        val key = Store(this).tmdbKey
+        if (key.isNullOrBlank()) { askKey { linkTmdb(e) }; return }
+        val input = EditText(this).apply { setText(e.item.name); setSelection(text.length); setSingleLine() }
+        val dlg = AlertDialog.Builder(this).setTitle("Vincular \"${e.item.name}\" con TMDB").setMessage("Escribí el título como figura en TMDB (podés agregar el año al final).").setView(input)
+            .setPositiveButton("Buscar", null).setNegativeButton("Salir", null).create()
+        dlg.setOnShowListener {
+            dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                val q = input.text.toString().trim(); if (q.isBlank()) return@setOnClickListener
+                dlg.dismiss()
+                thread {
+                    try { val hits = Tmdb.search(key, q); runOnUiThread { if (hits.isEmpty()) toast("No encontré nada en TMDB") else showHits(hits) { h -> applyLink(e.item.id, e.item.name, h.id, h.tv, h.title, h.year, h.poster, true) } } }
+                    catch (x: Exception) { runOnUiThread { toast("Error: ${x.message}") } }
+                }
+            }
+            input.postDelayed({ showKb(input) }, 300)
+        }
+        dlg.show()
+    }
+
+    private fun applyLink(oldId: String, oldName: String, tmdbId: Int, tv: Boolean, title: String, year: String, poster: String?, rename: Boolean) {
+        val st = Store(this); val key = st.tmdbKey
+        thread {
+            val inf = try { if (key.isNullOrBlank()) Tmdb.Info(0, year) else Tmdb.info(key, tmdbId, tv) } catch (x: Exception) { Tmdb.Info(0, year) }
+            val nid = (if (tv) "mt" else "mm") + tmdbId
+            val nm = if (rename) title else oldName
+            val yr = inf.year.ifBlank { year }
+            st.promoteManual(oldId, nid, poster ?: "", yr, if (inf.runtime > 0) inf.runtime else -1, tv, nm)
+            if (tv && Trakt.connected(st)) {
+                try {
+                    val tid = Trakt.showId(st, tmdbId)
+                    if (tid != null) { val pr = Trakt.progress(st, tid.toString()); st.setNext(nid, tid, pr.next?.first ?: 0, pr.next?.second ?: 0, pr.left) }
+                } catch (x: Exception) { }
+            }
+            try { Sync.checkBands(st, listOf(Item(nid, nm, if (tv) "series" else "movie", poster, null, 0L, 0L, 0L, yr))) } catch (x: Exception) { }
+            runOnUiThread { toast("Listo: \"$nm\" quedó vinculada con TMDB") }
+            refreshLocal()
+        }
+    }
+
+    // TMDB encontró una caja que se agregó sin TMDB: se pregunta antes de actualizarla.
+    private var sugOpen = false
+    private fun offerSuggestion() {
+        if (sugOpen || isFinishing || isDestroyed || moving != null) return
+        val st = Store(this)
+        val p = st.pendingSuggestions().firstOrNull() ?: return
+        val id = p.first; val o = p.second
+        var nm = id
+        val a = st.manual()
+        for (i in 0 until a.length()) if (a.getJSONObject(i).optString("id") == id) nm = a.getJSONObject(i).optString("name")
+        sugOpen = true
+        val y = o.optString("y")
+        AlertDialog.Builder(this).setTitle("Encontré una coincidencia en TMDB")
+            .setMessage("\"$nm\" aparece en TMDB como \"${o.optString("ti")}\"" + (if (y.isNotBlank()) " ($y)" else "") + ". ¿Actualizo la caja?")
+            .setPositiveButton("Sí") { _, _ ->
+                sugOpen = false
+                applyLink(id, nm, o.optInt("t"), o.optBoolean("tv"), o.optString("ti"), y, o.optString("po").takeIf { it.isNotBlank() }, false)
+            }
+            .setNegativeButton("No") { _, _ -> st.declineSuggest(id); sugOpen = false; offerSuggestion() }
+            .setOnCancelListener { sugOpen = false }
+            .show()
     }
 
     private fun showHits(h: List<Tmdb.Hit>, onPick: (Tmdb.Hit) -> Unit = { pickApp(it) }) {
@@ -1241,17 +1321,6 @@ class MainActivity : Activity() {
             bar.visibility = View.VISIBLE; bar.progress = (x.offset * 1000 / x.duration).toInt().coerceIn(0, 1000)
             info3.text = "Minuto ${x.offset / 60000} de ${x.duration / 60000} (-${maxOf(0L, (x.duration - x.offset) / 60000)})"
         } else { bar.visibility = View.INVISIBLE; info3.text = "" }
-        val bs = try { Sync.band(e) } catch (x: Throwable) { 0 }
-        if (bs != 0) try {   // lo mismo que dice la banda: celeste; gris si la carátula está en blanco y negro; tilde verde / cruz roja
-            val sb = android.text.SpannableStringBuilder()
-            if (info3.text.isNotEmpty()) sb.append(info3.text).append(" · ")
-            val txtC = if (bs == 2) 0xFFAAAAAA.toInt() else 0xFFA5ECFC.toInt()
-            fun part(t: String, col: Int) { val a = sb.length; sb.append(t); sb.setSpan(ForegroundColorSpan(col), a, sb.length, 0) }
-            fun mk(ok: Boolean) = part(if (ok) "✔" else "✘", if (ok) 0xFF4CAF50.toInt() else 0xFFE53935.toInt())
-            part("TMDB ", txtC); mk(e.tm == 1)
-            if (e.tr != -1) { part("  TRAKT ", txtC); mk(e.tr == 1) }
-            info3.text = sb
-        } catch (x: Throwable) { }
     }
 
     // Las portadas se guardan en el disco: al arrancar se leen de ahí, sin esperar a internet. Si falla, reintenta.
