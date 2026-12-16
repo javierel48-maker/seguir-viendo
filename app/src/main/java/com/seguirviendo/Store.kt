@@ -151,6 +151,15 @@ class Store(private val c: Context) {
         return if (v.size == 3) Chk(v[0].toIntOrNull() ?: -1, v[1].toIntOrNull() ?: -1, v[2].toLongOrNull() ?: 0L) else null
     }
     fun setChk(id: String, tm: Int, tr: Int) { c.getSharedPreferences("chk", 0).edit().putString(id, "$tm,$tr,${System.currentTimeMillis()}").apply() }
+    // v49: revisión diaria de carátulas faltantes (hora de la última revisión por caja) y carátula nueva de una caja manual.
+    fun posterChecked(id: String): Long = c.getSharedPreferences("pck", 0).getLong(id, 0L)
+    fun setPosterChecked(id: String) { c.getSharedPreferences("pck", 0).edit().putLong(id, System.currentTimeMillis()).apply() }
+    fun setManualPoster(id: String, poster: String): Boolean {
+        val a = manual(); var ok = false
+        for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.getString("id") == id) { o.put("poster", poster); ok = true } }
+        if (ok) saveManual(a)
+        return ok
+    }
     // Una caja manual sin TMDB que ya apareció en TMDB: pasa a tener su código de TMDB, carátula, año y duración.
     fun promoteManual(old: String, nid: String, poster: String, yr: String, rt: Int, tv: Boolean, name: String? = null) {
         val a = manual()

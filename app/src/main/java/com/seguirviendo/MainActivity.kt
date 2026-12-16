@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var btnSearch: Button
     private lateinit var btnAdd: Button
     private lateinit var btnMore: Button
+    private lateinit var btnApps: Button
     private lateinit var info1: TextView
     private lateinit var info2: TextView
     private lateinit var info3: TextView
@@ -75,7 +76,7 @@ class MainActivity : Activity() {
             cornerRadius = dp(30).toFloat(); setColor(if (f) 0xFFFFD23F.toInt() else night); setStroke(dp(if (f) 3 else 2), if (f) 0xFFFFFFFF.toInt() else color)
         }
         b.background = bg(false); b.isFocusable = true; b.isClickable = true; b.isAllCaps = false
-        b.setTextColor(cream); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); b.setPadding(dp(18), dp(6), dp(18), dp(6))
+        b.setTextColor(cream); b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); b.setPadding(dp(14), dp(6), dp(14), dp(6))
         b.setTypeface(Typeface.defaultFromStyle(Typeface.ITALIC))
         b.setOnFocusChangeListener { v, f -> v.background = bg(f); (v as? TextView)?.setTextColor(if (f) 0xFF140A28.toInt() else cream) }
     }
@@ -119,21 +120,16 @@ class MainActivity : Activity() {
         btnAdd = Button(this).apply { text = "Agregar manual" }; neon(btnAdd, sky)
         val btnWeb = Button(this).apply { text = "Navegador" }; neon(btnWeb, sky)
         btnWeb.setOnClickListener { openBrowserPicker() }
+        btnApps = Button(this).apply { text = "Apps" }; neon(btnApps, yellow)
         btnMore = Button(this).apply { text = "Más…" }; neon(btnMore, orange)
         btnSearch.setOnClickListener { Sync.openStremioSearch(this) }
         btnAdd.setOnClickListener { startAdd() }
-        btnMore.setOnClickListener {
-            val tr = if (Trakt.connected(Store(this))) "Trakt: conectado (volver a conectar)" else "Conectar Trakt"
-            AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Activar fila en el inicio", "Clave de TMDB", tr, "Verificar backup", "Restaurar backup", "Páginas del navegador web", "Mis apps", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Marcar esta versión como segura", "Conectar Drive", "Estado de conexiones", if (Store(this).postersEs) "Carátulas: en español (tocá para inglés)" else "Carátulas: en inglés (tocá para español)", "Círculos Falta TMDB/Trakt en cajas manuales: " + (if (Store(this).stickers) "Sí" else "No"), "Diagnóstico de arranque")) { _, w ->
-                when (w) {
-                    0 -> sync("", ""); 1 -> Sync.askRow(this); 2 -> askKey { }; 3 -> connectTrakt(); 4 -> verifyBackup(); 5 -> restoreBackup(); 6 -> manageSites(); 7 -> myAppsDialog(); 8 -> wifiBackup(); 9 -> recoverHelp(); 10 -> markSafe(); 11 -> connectDrive(); 12 -> connectionsDialog(); 13 -> togglePosters(); 14 -> toggleStickers()
-                    else -> AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(Diag.report(this)).setPositiveButton("Cerrar", null).show()
-                }
-            }.show()
-        }
-        header.addView(btnSearch, LinearLayout.LayoutParams(WC, WC).apply { rightMargin = dp(10) })
-        header.addView(btnAdd, LinearLayout.LayoutParams(WC, WC).apply { rightMargin = dp(10) })
-        header.addView(btnWeb, LinearLayout.LayoutParams(WC, WC).apply { rightMargin = dp(10) })
+        btnMore.setOnClickListener { showMoreMenu() }
+        btnApps.setOnClickListener { openAppsDialog() }
+        header.addView(btnSearch, LinearLayout.LayoutParams(WC, WC).apply { rightMargin = dp(8) })
+        header.addView(btnAdd, LinearLayout.LayoutParams(WC, WC).apply { rightMargin = dp(8) })
+        header.addView(btnWeb, LinearLayout.LayoutParams(WC, WC).apply { rightMargin = dp(8) })
+        header.addView(btnApps, LinearLayout.LayoutParams(WC, WC).apply { rightMargin = dp(8) })
         header.addView(btnMore)
 
         shelf = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; setPadding(dp(18), 0, dp(18), dp(10)) }
@@ -266,7 +262,7 @@ class MainActivity : Activity() {
             return true
         }
         if (ev.action == KeyEvent.ACTION_DOWN && covers.isNotEmpty()) {
-            if (ev.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && (btnSearch.isFocused || btnAdd.isFocused || btnMore.isFocused)) { covers[0].requestFocus(); return true }
+            if (ev.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && (btnSearch.isFocused || btnAdd.isFocused || btnApps.isFocused || btnMore.isFocused)) { covers[0].requestFocus(); return true }
             val cur = covers.indexOfFirst { it.isFocused }
             if (cur >= 0) {
                 val n = covers.size
@@ -342,13 +338,26 @@ class MainActivity : Activity() {
     private fun stripU(w: Int) = w * 1.45f * 0.138f / 34f            // tamaño del reloj
     private fun stripH(w: Int) = (38f * stripU(w)).toInt() + dp(3)   // franja negra de abajo: el reloj entra adentro
 
+    // v49: mientras una ventana (menú, "¿Cuál es?", etc.) tiene el foco, la estantería de atrás no se rearma: se deja pendiente
+    // y se arma apenas la ventana se cierra. Así no se ve a medio dibujar ni pierde filas con un menú abierto.
+    private var pendingRender = false
+    private var pendingFocusId: String? = null
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        try {
+            if (hasFocus && pendingRender) { pendingRender = false; val f = pendingFocusId; pendingFocusId = null; render(f) }
+            else if (hasFocus && ::scroll.isInitialized) { scroll.invalidate(); shelf.invalidate() }
+        } catch (e: Throwable) { }
+    }
+
     private fun render(focusId: String? = null) {
+        if (!hasWindowFocus() && covers.isNotEmpty()) { pendingRender = true; if (focusId != null) pendingFocusId = focusId; return }
         val es = Sync.entries
         counter.set(es)
         val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left + it.item.year + (it.item.poster ?: "") + it.tm + it.tr }
         if (nsig == sig && covers.isNotEmpty()) return   // nada cambió: no se rearma (evita el pestañeo)
         sig = nsig
-        shelf.removeAllViews(); covers.clear(); ledges.clear(); selIdx = -1
+        shelf.removeAllViews(); covers.clear(); ledges.clear(); selIdx = -1; ledgeSel = -1
         val rows = maxOf(3, (es.size + COLS - 1) / COLS)
         val avail = resources.displayMetrics.widthPixels - dp(48 + 12 + 36 + 8)
         val gap = dp(8)
@@ -383,6 +392,16 @@ class MainActivity : Activity() {
     private var topOpen = false   // la caja elegida está en la primera fila: se deja sobresalir por arriba sin esperar al scroll
 
     private fun select(i: Int) { selIdx = i; updateClip() }
+
+    // v49: la caja elegida está levantada, así que su sombra de apoyo en la repisa desaparece.
+    private var ledgeSel = -1
+    private fun updateLedgeFocus() {
+        ledges.forEachIndexed { r, v ->
+            val d = v.background as? LedgeDrawable ?: return@forEachIndexed
+            val f = if (ledgeSel >= 0 && ledgeSel / COLS == r) ledgeSel % COLS else -1
+            if (d.focused != f) { d.focused = f; v.invalidate() }
+        }
+    }
 
     // Las filas de arriba y de abajo se cortan a la mitad en el borde de la madera. Solo con el scroll al principio
     // (primera fila) se deja sobresalir por arriba la caja elegida.
@@ -423,7 +442,7 @@ class MainActivity : Activity() {
         val area = FrameLayout(this).apply { setBackgroundColor(0xFF2A2F36.toInt()) }
         val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         area.addView(img, FrameLayout.LayoutParams(MP, MP))
-        val black = x.id.startsWith("mx") && x.poster == null
+        val black = x.poster == null   // v49: toda caja sin imagen lleva fondo negro y etiqueta a mano
         if (x.poster != null) poster(x.poster, img)
         else if (black) {
             // caja que no está en TMDB: fondo negro y el nombre en una etiqueta escrita a mano, un poco arriba de la mitad
@@ -460,8 +479,11 @@ class MainActivity : Activity() {
             v.background = coverBg(f, e.item.id == moving)
             if (f) {
                 v.animate().scaleX(1.35f).scaleY(1.35f).translationY(-dp(8).toFloat()).translationZ(dp(12).toFloat()).setDuration(120).start()
-                select(idx); showInfo(e); ensureVisible(v)
-            } else v.animate().scaleX(1f).scaleY(1f).translationY(0f).translationZ(0f).setDuration(120).start()
+                select(idx); ledgeSel = idx; updateLedgeFocus(); showInfo(e); ensureVisible(v)
+            } else {
+                v.animate().scaleX(1f).scaleY(1f).translationY(0f).translationZ(0f).setDuration(120).start()
+                if (ledgeSel == idx) { ledgeSel = -1; updateLedgeFocus() }
+            }
         }
         box.setOnClickListener { Sync.open(this, e) }
         box.setOnLongClickListener { showMenu(e); true }
@@ -1012,6 +1034,78 @@ class MainActivity : Activity() {
         dlg.setOnShowListener { input.postDelayed({ showKb(input) }, 300) }
         input.setOnKeyListener { _, code, ev -> if (code == KeyEvent.KEYCODE_DPAD_CENTER) { if (ev.action == KeyEvent.ACTION_UP) showKb(input); true } else false }
         dlg.show()
+    }
+
+    // ---- v49: menú Más… agrupado (6 entradas) ----
+    private fun showMoreMenu() {
+        AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Cuentas y claves  ▸", "Respaldos  ▸", "Mi inicio  ▸", "Apariencia  ▸", "Diagnóstico de arranque")) { _, w ->
+            when (w) {
+                0 -> sync("", ""); 1 -> menuCuentas(); 2 -> menuRespaldos(); 3 -> menuInicio(); 4 -> menuApariencia()
+                else -> AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(Diag.report(this)).setPositiveButton("Cerrar", null).show()
+            }
+        }.show()
+    }
+
+    private fun subMenu(title: String, items: Array<String>, onPick: (Int) -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setItems(items) { _, w -> onPick(w) }.setNegativeButton("Volver") { _, _ -> showMoreMenu() }.show()
+    }
+
+    private fun menuCuentas() {
+        val tr = if (Trakt.connected(Store(this))) "Trakt: conectado (volver a conectar)" else "Conectar Trakt"
+        subMenu("Cuentas y claves", arrayOf("Clave de TMDB", tr, "Conectar Drive", "Estado de conexiones")) { w ->
+            when (w) { 0 -> askKey { }; 1 -> connectTrakt(); 2 -> connectDrive(); else -> connectionsDialog() }
+        }
+    }
+
+    private fun menuRespaldos() {
+        subMenu("Respaldos", arrayOf("Verificar backup", "Restaurar backup", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Marcar esta versión como segura")) { w ->
+            when (w) { 0 -> verifyBackup(); 1 -> restoreBackup(); 2 -> wifiBackup(); 3 -> recoverHelp(); else -> markSafe() }
+        }
+    }
+
+    private fun menuInicio() {
+        subMenu("Mi inicio", arrayOf("Activar fila en el inicio", "Páginas del navegador web", "Mis apps")) { w ->
+            when (w) { 0 -> Sync.askRow(this); 1 -> manageSites(); else -> myAppsDialog() }
+        }
+    }
+
+    private fun menuApariencia() {
+        val st = Store(this)
+        subMenu("Apariencia", arrayOf(
+            if (st.postersEs) "Carátulas: en español (tocá para inglés)" else "Carátulas: en inglés (tocá para español)",
+            "Círculos Falta TMDB/Trakt en cajas manuales: " + (if (st.stickers) "Sí" else "No"))) { w ->
+            if (w == 0) togglePosters() else toggleStickers()
+        }
+    }
+
+    // ---- v49: botón Apps: abre las apps de "Mis apps" que están instaladas, con su logo ----
+    private fun openAppsDialog() {
+        val a = Store(this).myApps()
+        val labels = ArrayList<String>(); val pkgs = ArrayList<String>(); val icons = ArrayList<android.graphics.drawable.Drawable?>()
+        val order = (0 until a.length()).sortedBy { a.getJSONObject(it).optString("l").lowercase() }
+        for (i in order) {
+            val l = a.getJSONObject(i).optString("l")
+            val pkg = packageFor(l)
+            if (pkg.isBlank()) continue   // no está instalada: no se ofrece
+            labels.add(l); pkgs.add(pkg)
+            icons.add(try { packageManager.getApplicationIcon(pkg) } catch (e: Exception) { null })
+        }
+        val all = ArrayList<String>(labels); all.add("+ Agregar o quitar apps…")
+        val ad = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, all) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val v = super.getView(position, convertView, parent) as TextView
+                val ic = if (position < icons.size) icons[position] else null
+                if (ic != null) { val d = ic.constantState?.newDrawable()?.mutate() ?: ic; d.setBounds(0, 0, dp(40), dp(40)); v.setCompoundDrawables(d, null, null, null) }
+                else v.setCompoundDrawables(null, null, null, null)
+                v.compoundDrawablePadding = dp(14)
+                return v
+            }
+        }
+        AlertDialog.Builder(this).setTitle("Abrir app").setAdapter(ad) { _, w ->
+            if (w >= pkgs.size) { myAppsDialog(); return@setAdapter }
+            val intent = packageManager.getLeanbackLaunchIntentForPackage(pkgs[w]) ?: packageManager.getLaunchIntentForPackage(pkgs[w])
+            if (intent != null) { try { startActivity(intent) } catch (e: Exception) { toast("No pude abrir " + labels[w]) } } else toast("No pude abrir " + labels[w])
+        }.setNegativeButton("Cerrar", null).show()
     }
 
     // Vincular una caja manual con el título correcto de TMDB (si la app se equivocó, o si querés hacerlo más adelante).

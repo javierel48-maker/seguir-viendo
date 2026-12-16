@@ -148,5 +148,12 @@ object Tmdb {
         return picsOf(key, r.first, r.second).firstOrNull { it.es }?.url ?: ""
     }
 
+    // v49: carátula de un título ya vinculado (por su código de TMDB). "" = TMDB todavía no tiene imagen; si falla la red tira excepción.
+    fun posterPath(key: String, id: Int, tv: Boolean): String {
+        val j = getJson(key, "/" + (if (tv) "tv" else "movie") + "/" + id)
+        val pp = str(j, "poster_path")
+        return if (pp.isBlank()) "" else "https://image.tmdb.org/t/p/w342$pp"
+    }
+
     fun keyWorks(key: String): Boolean = try { getJson(key, "/configuration").has("images") } catch (e: Exception) { false }
 }

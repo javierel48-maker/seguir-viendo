@@ -158,6 +158,26 @@ object Sync {
         return changed
     }
 
+    // v49: títulos ya vinculados a TMDB que todavía no tienen carátula: una vez por día se mira si TMDB ya cargó una. Hasta 6 por vez.
+    fun checkPosters(s: Store, items: List<Item>): Boolean {
+        val tk = s.tmdbKey; if (tk.isNullOrBlank()) return false
+        var n = 0; var changed = false
+        val now = System.currentTimeMillis()
+        for (x in items) {
+            if (n >= 6) break
+            if (x.poster != null || x.id.length < 3 || x.id[0] != 'm' || (x.id[1] != 'm' && x.id[1] != 't')) continue
+            if (now - s.posterChecked(x.id) < 24 * 3600 * 1000L) continue
+            val tid = x.id.substring(2).toIntOrNull() ?: continue
+            n++
+            try {
+                val u = Tmdb.posterPath(tk, tid, x.id[1] == 't')
+                s.setPosterChecked(x.id)
+                if (u.isNotBlank() && s.setManualPoster(x.id, u)) changed = true
+            } catch (e: Exception) { }
+        }
+        return changed
+    }
+
     private fun manualItems(s: Store): List<Item> {
         val a = s.manual(); val out = ArrayList<Item>()
         for (i in 0 until a.length()) {
@@ -306,6 +326,7 @@ object Sync {
             }
         }
         try { checkBands(s, list + manualItems(s)) } catch (e: Exception) { }
+        try { checkPosters(s, manualItems(s)) } catch (e: Exception) { }   // v49: ¿TMDB ya tiene carátula de los títulos que no la tenían?
         val es = buildEntries(s)
         entries = es
         val msg = "Biblioteca: ${lib.total}. A medias: ${list.size}." + publishRow(c, s, es)
