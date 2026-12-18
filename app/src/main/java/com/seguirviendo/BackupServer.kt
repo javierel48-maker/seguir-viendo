@@ -55,12 +55,17 @@ class BackupServer(private val c: Context, private val onRestored: (Int) -> Unit
             val rest = path.substring(base.length)
             if (method == "GET" && rest == "backup.json") {
                 send("200 OK", "application/json; charset=utf-8", Backup.build(c).toByteArray(), "Content-Disposition: attachment; filename=\"${Backup.NAME}\"\r\n")
-            } else if (method == "POST" && rest == "subir") {
+            } else if (method == "POST" && (rest == "subir" || rest == "subir-igual")) {
                 if (len <= 0 || len > 20_000_000) { send("400 Bad Request", "text/plain; charset=utf-8", "Archivo vacío o muy grande".toByteArray()); return }
                 val buf = ByteArray(len); var got = 0
                 while (got < len) { val n = i.read(buf, got, len - got); if (n < 0) break; got += n }
                 val info = Backup.parse(String(buf, 0, got, Charsets.UTF_8))
                 if (info == null) { send("400 Bad Request", "text/plain; charset=utf-8", "Ese archivo no es un backup de Javi Videoclub".toByteArray()); return }
+                val cur = Backup.curV(c)
+                if (rest == "subir" && cur > 0 && info.appV > cur) {   // v50: backup de una versión más nueva: se avisa y se pide confirmar
+                    send("200 OK", "text/plain; charset=utf-8", ("AVISO: este backup lo hizo la v" + info.appV + " y en la tele tenés la v" + cur + ". Puede traer datos que esta versión no entiende.").toByteArray())
+                    return
+                }
                 val n = Backup.restore(c, info)
                 onRestored(n)
                 send("200 OK", "text/plain; charset=utf-8", "Listo: se agregaron $n cosas. Ya podés volver a la tele.".toByteArray())
@@ -69,7 +74,7 @@ class BackupServer(private val c: Context, private val onRestored: (Int) -> Unit
                     "<body style='font-family:sans-serif;max-width:560px;margin:30px auto;padding:0 14px'><h2>Javi Videoclub - backup</h2>" +
                     "<p><a href='backup.json' download='${Backup.NAME}' style='font-size:20px'>Bajar el backup</a></p><hr>" +
                     "<p>Subir un backup para restaurar (solo agrega lo que falte):</p><input type=file id=f accept='.json'> <button onclick='go()'>Subir y restaurar</button><p id=r></p>" +
-                    "<script>function go(){var f=document.getElementById('f').files[0];if(!f){return}var rd=new FileReader();rd.onload=function(){fetch('subir',{method:'POST',body:rd.result}).then(function(x){return x.text()}).then(function(t){document.getElementById('r').textContent=t})};rd.readAsText(f)}</script></body></html>"
+                    "<script>function go(){var f=document.getElementById('f').files[0];if(!f){return}var rd=new FileReader();rd.onload=function(){fetch('subir',{method:'POST',body:rd.result}).then(function(x){return x.text()}).then(function(t){if(t.indexOf('AVISO')==0){if(confirm(t+' ¿Restaurar igual?')){fetch('subir-igual',{method:'POST',body:rd.result}).then(function(x){return x.text()}).then(function(t2){document.getElementById('r').textContent=t2})}else{document.getElementById('r').textContent='No se restauró nada.'}}else{document.getElementById('r').textContent=t}})};rd.readAsText(f)}</script></body></html>"
                 send("200 OK", "text/html; charset=utf-8", html.toByteArray())
             }
         } catch (e: Exception) { } finally { try { k.close() } catch (e: Exception) { } }

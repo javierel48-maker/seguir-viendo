@@ -194,21 +194,29 @@ class MainActivity : Activity() {
         if (crashShown) return
         try { onResume2() } catch (t: Throwable) { crashShown = true; try { crashScreen(traceOf(t)) } catch (x: Throwable) { } }
     }
+    private var firstResume = true
     private fun onResume2() {
         Diag.mark(this, "onResume")
         val s = Store(this)
         backfillInfo()
         offerRestoreOnStart(s)
-        // La lista guardada se muestra en el acto, sin esperar a la red.
-        if (Sync.entries.isEmpty() && (s.authKey != null || s.manual().length() > 0)) Sync.load(this)
-        if (Sync.entries.isNotEmpty()) {
-            login.visibility = View.GONE; shelfFrame.visibility = View.VISIBLE; render()
-            Diag.mark(this, "lista guardada en pantalla (${Sync.entries.size} cajas)")
+        // La lista guardada se muestra sin esperar a la red. v50: la primera vez se arma recién después de dibujar la primera imagen,
+        // así la app aparece enseguida (encabezado y estantería) en lugar de quedar en pantalla negra mientras arma las cajas.
+        val showSaved: () -> Unit = {
+            if (Sync.entries.isEmpty() && (s.authKey != null || s.manual().length() > 0)) Sync.load(this)
+            if (Sync.entries.isNotEmpty()) {
+                login.visibility = View.GONE; shelfFrame.visibility = View.VISIBLE; render()
+                Diag.mark(this, "lista guardada en pantalla (${Sync.entries.size} cajas)")
+            }
         }
+        if (firstResume) {
+            firstResume = false
+            android.os.Handler(android.os.Looper.getMainLooper()).post { try { showSaved() } catch (t: Throwable) { crashShown = true; try { crashScreen(traceOf(t)) } catch (x: Throwable) { } } }
+        } else showSaved()
         if (s.authKey != null) sync("", "") else if (s.manual().length() > 0) refreshLocal()
         refreshLastOpened()
         refreshTrakt()
-        thread { try { Backup.save(applicationContext) } catch (e: Exception) { } }   // backup al abrir
+        thread { try { Backup.save(applicationContext) } catch (e: Exception) { }; try { Drive.autoBackup(applicationContext) } catch (e: Throwable) { } }   // backup al abrir (y a Drive si cambió algo)
     }
 
     // Al volver a la app, actualiza ya el contador de la última serie que abriste (solo esa) y la vuelve a mirar
@@ -346,7 +354,7 @@ class MainActivity : Activity() {
         super.onWindowFocusChanged(hasFocus)
         try {
             if (hasFocus && pendingRender) { pendingRender = false; val f = pendingFocusId; pendingFocusId = null; render(f) }
-            else if (hasFocus && ::scroll.isInitialized) { scroll.invalidate(); shelf.invalidate() }
+            else if (hasFocus && ::scroll.isInitialized) { scroll.requestLayout(); scroll.invalidate(); shelf.invalidate() }   // v50: también se vuelve a medir (teclado que achicó la ventana)
         } catch (e: Throwable) { }
     }
 
@@ -736,7 +744,19 @@ class MainActivity : Activity() {
         }
     }
 
+    // v50: si el backup lo hizo una versión MÁS NUEVA que la instalada, avisa antes de restaurar.
     private fun doRestore(b: Backup.Info) {
+        val cur = Backup.curV(this)
+        if (cur > 0 && b.appV > cur) {
+            AlertDialog.Builder(this).setTitle("Backup de una versión más nueva")
+                .setMessage("Este backup lo hizo la v${b.appV} y en la tele tenés la v$cur. Puede traer datos que esta versión no entiende o ignora. ¿Lo restauro igual?")
+                .setPositiveButton("Restaurar igual") { _, _ -> doRestore2(b) }.setNegativeButton("No", null).show()
+            return
+        }
+        doRestore2(b)
+    }
+
+    private fun doRestore2(b: Backup.Info) {
         thread {
             val n = Backup.restore(applicationContext, b)
             runOnUiThread { toast(if (n > 0) "Restauré $n cosas" else "No faltaba nada: ya estaba todo"); refreshLocal() }
@@ -826,6 +846,47 @@ class MainActivity : Activity() {
                 }.setNegativeButton("Cerrar", null).show()
             }
         }
+    }
+
+    // v50: versiones seguras guardadas en Drive: ver la lista, guardar la actual o mandar una a la papelera de Drive.
+    private fun driveVersions() {
+        val s = Store(this)
+        if (s.driveUrl().isBlank()) { toast("Primero conectá Drive"); connectDrive(); return }
+        toast("Consultando Drive…")
+        thread {
+            val l = Drive.list(applicationContext)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (l == null) {
+                    AlertDialog.Builder(this).setTitle("Drive").setMessage(Drive.err.ifBlank { "No pude consultar Drive." }).setPositiveButton("Cerrar", null).show()
+                    return@runOnUiThread
+                }
+                val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+                val items = ArrayList<String>()
+                items.add("+ Guardar $ver como segura (APK, zip y backup)")
+                for (v in l.versions) items.add(v.version + "  ·  " + v.files.size + " archivos" + (if (v.version == ver) "  (la instalada)" else ""))
+                val last = Drive.lastAuto(this)
+                val bk = if (l.backups.isEmpty()) "todavía no hay" else "${l.backups.size} guardados, el último " + l.backups.first().removePrefix("backup-auto_").removeSuffix(".json")
+                val info = "Backup automático de datos: $bk\nÚltima subida desde esta tele: " + Drive.fmtTs(last) +
+                    "\n\nSe guarda un archivo por día en la carpeta \"Javi Videoclub - Backup\" y se conservan los últimos 5."
+                items.add("Backup automático: " + (if (l.backups.isEmpty()) "sin copias todavía" else "${l.backups.size} copias") + " (tocá para ver)")
+                AlertDialog.Builder(this).setTitle(if (l.versions.isEmpty()) "Versiones seguras en Drive (ninguna)" else "Tocá una versión para borrarla de Drive")
+                    .setItems(items.toTypedArray()) { _, w ->
+                        if (w == 0) markSafe()
+                        else if (w == items.size - 1) AlertDialog.Builder(this).setTitle("Backup automático").setMessage(info).setPositiveButton("Cerrar") { _, _ -> driveVersions() }.show()
+                        else confirmDriveDelete(l.versions[w - 1].version)
+                    }.setNegativeButton("Volver") { _, _ -> menuRespaldos() }.show()
+            }
+        }
+    }
+
+    private fun confirmDriveDelete(v: String) {
+        AlertDialog.Builder(this).setTitle("Borrar $v de Drive")
+            .setMessage("La carpeta $v (APK, zip y backup) va a la papelera de Drive. No se borra para siempre: la podés recuperar desde la papelera.")
+            .setPositiveButton("Mandar a la papelera") { _, _ ->
+                toast("Borrando…")
+                thread { val r = Drive.delete(applicationContext, v); runOnUiThread { AlertDialog.Builder(this).setTitle("Drive").setMessage(r).setPositiveButton("Cerrar") { _, _ -> driveVersions() }.show() } }
+            }.setNegativeButton("Cancelar") { _, _ -> driveVersions() }.show()
     }
 
     // v45: guardar en Drive la versión que anda (zip + APK + backup).
@@ -1058,8 +1119,8 @@ class MainActivity : Activity() {
     }
 
     private fun menuRespaldos() {
-        subMenu("Respaldos", arrayOf("Verificar backup", "Restaurar backup", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Marcar esta versión como segura")) { w ->
-            when (w) { 0 -> verifyBackup(); 1 -> restoreBackup(); 2 -> wifiBackup(); 3 -> recoverHelp(); else -> markSafe() }
+        subMenu("Respaldos", arrayOf("Verificar backup", "Restaurar backup", "Backup por Wi-Fi", "Recuperar desde backup (ayuda)", "Versiones seguras en Drive")) { w ->
+            when (w) { 0 -> verifyBackup(); 1 -> restoreBackup(); 2 -> wifiBackup(); 3 -> recoverHelp(); else -> driveVersions() }
         }
     }
 
@@ -1261,7 +1322,7 @@ class MainActivity : Activity() {
                 .setPositiveButton("Agregar una página") { _, _ -> addSite({ u -> onPick("web:" + WebUtil.host(u), "Web", u) }) { } }.setNegativeButton("Cancelar", null).show()
             return
         }
-        val opts = (urls.map { WebUtil.host(it) } + "+ Agregar otra página…").toTypedArray()
+        val opts = (urls.map { WebUtil.show(it) } + "+ Agregar otra página…").toTypedArray()
         AlertDialog.Builder(this).setTitle("¿En qué página?").setItems(opts) { _, i ->
             if (i == urls.size) addSite({ u -> onPick("web:" + WebUtil.host(u), "Web", u) }) { }
             else onPick("web:" + WebUtil.host(urls[i]), "Web", urls[i])
@@ -1273,8 +1334,8 @@ class MainActivity : Activity() {
         val st = Store(this)
         val a = st.webSites()
         val urls = ArrayList<String>(); val labels = ArrayList<String>()
-        for (i in 0 until a.length()) { urls.add(a.getString(i)); labels.add(WebUtil.host(a.getString(i))) }
-        for (k in st.tempSites().keys()) { urls.add(k); labels.add(WebUtil.host(k) + " (temporal)") }
+        for (i in 0 until a.length()) { urls.add(a.getString(i)); labels.add(WebUtil.show(a.getString(i))) }
+        for (k in st.tempSites().keys()) { urls.add(k); labels.add(WebUtil.show(k) + " (temporal)") }
         val opts = (labels + "+ Agregar otra página…").toTypedArray()
         AlertDialog.Builder(this).setTitle("Navegador: ¿qué página?").setItems(opts) { _, i ->
             if (i == urls.size) addSiteAsk() else startActivity(Intent(this, WebActivity::class.java).putExtra("site", urls[i]))
@@ -1288,7 +1349,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Siguiente") { _, _ ->
                 val u = WebUtil.norm(et.text.toString())
                 if (u == null) { Toast.makeText(this, "Esa dirección no parece válida", Toast.LENGTH_LONG).show(); return@setPositiveButton }
-                AlertDialog.Builder(this).setTitle(WebUtil.host(u)).setMessage("¿Agregarla solo por ahora (7 días, no entra en el backup) o definitiva?")
+                AlertDialog.Builder(this).setTitle(WebUtil.show(u)).setMessage("¿Agregarla solo por ahora (7 días, no entra en el backup) o definitiva?")
                     .setPositiveButton("Solo por ahora") { _, _ -> Store(this).addTempSite(u); startActivity(Intent(this, WebActivity::class.java).putExtra("site", u)) }
                     .setNeutralButton("Definitiva") { _, _ -> Store(this).addWebSite(u); startActivity(Intent(this, WebActivity::class.java).putExtra("site", u)) }
                     .setNegativeButton("Cancelar", null).show()
@@ -1300,7 +1361,7 @@ class MainActivity : Activity() {
         val a = s.webSites()
         val urls = ArrayList<String>()
         for (i in 0 until a.length()) urls.add(a.getString(i))
-        val items = (urls.map { WebUtil.host(it) } + "+ Agregar una página").toTypedArray()
+        val items = (urls.map { WebUtil.show(it) } + "+ Agregar una página").toTypedArray()
         AlertDialog.Builder(this).setTitle("Páginas permitidas del navegador").setItems(items) { _, w ->
             if (w == urls.size) addSite { manageSites() }
             else AlertDialog.Builder(this).setTitle(items[w]).setMessage("¿Sacarla de la lista? Las cajas que ya la usan siguen funcionando.")
@@ -1314,7 +1375,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Agregar") { _, _ ->
                 val u = WebUtil.norm(et.text.toString())
                 if (u == null) Toast.makeText(this, "Esa dirección no parece válida", Toast.LENGTH_LONG).show()
-                else { Store(this).addWebSite(u); Toast.makeText(this, "Agregada: " + WebUtil.host(u), Toast.LENGTH_SHORT).show(); onAdded?.invoke(u) }
+                else { Store(this).addWebSite(u); Toast.makeText(this, "Agregada: " + WebUtil.show(u), Toast.LENGTH_SHORT).show(); onAdded?.invoke(u) }
                 after()
             }.setNegativeButton("Cancelar", null).show()
     }

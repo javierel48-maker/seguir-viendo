@@ -5,6 +5,11 @@ import android.net.Uri
 object WebUtil {
     fun strip(h: String): String = h.lowercase().removePrefix("www.")
     fun host(url: String): String = strip(try { Uri.parse(url).host ?: "" } catch (e: Exception) { "" })
+    // v50: dirección para mostrar en las listas: dominio + ruta (ej. ok.ru/video), sin https:// ni la barra final.
+    fun show(url: String): String = try {
+        val u = Uri.parse(url); val pth = (u.path ?: "").trimEnd('/')
+        host(url) + pth
+    } catch (e: Exception) { host(url) }
 
     // Arregla lo que escribas: agrega https:// y exige que tenga un punto (pagina.com).
     fun norm(raw: String): String? {

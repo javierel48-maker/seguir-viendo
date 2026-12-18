@@ -18,7 +18,7 @@ import kotlin.concurrent.thread
 // Se guarda en la carpeta Descargas del aparato, fuera de la memoria privada de la app.
 object Backup {
     const val NAME = "javi-videoclub-backup.json"
-    class Info(val ts: Long, val count: Int, val manual: JSONArray, val webs: JSONArray = JSONArray(), val moved: JSONObject = JSONObject(), val hidden: JSONObject = JSONObject(), val watched: JSONObject = JSONObject(), val apps: JSONArray = JSONArray(), val doms: JSONObject = JSONObject(), val pov: JSONObject = JSONObject(), val pesOn: Boolean? = null, val stk: Boolean? = null) {
+    class Info(val ts: Long, val count: Int, val manual: JSONArray, val webs: JSONArray = JSONArray(), val moved: JSONObject = JSONObject(), val hidden: JSONObject = JSONObject(), val watched: JSONObject = JSONObject(), val apps: JSONArray = JSONArray(), val doms: JSONObject = JSONObject(), val pov: JSONObject = JSONObject(), val pesOn: Boolean? = null, val stk: Boolean? = null, val appV: Int = 0) {
         val extrasN: Int get() = webs.length() + moved.length() + hidden.length() + watched.length()
     }
 
@@ -44,7 +44,7 @@ object Backup {
             val j = JSONObject(text)
             if (j.optString("app") != "javi-videoclub") return null
             val a = j.getJSONArray("manual")
-            Info(j.optLong("ts"), a.length(), a, j.optJSONArray("webSites") ?: JSONArray(), j.optJSONObject("moved") ?: JSONObject(), j.optJSONObject("hidden") ?: JSONObject(), j.optJSONObject("watched") ?: JSONObject(), j.optJSONArray("myApps") ?: JSONArray(), j.optJSONObject("domains") ?: JSONObject(), j.optJSONObject("posterOv") ?: JSONObject(), if (j.has("postersEs")) j.optBoolean("postersEs", true) else null, if (j.has("stickers")) j.optBoolean("stickers", true) else null)
+            Info(j.optLong("ts"), a.length(), a, j.optJSONArray("webSites") ?: JSONArray(), j.optJSONObject("moved") ?: JSONObject(), j.optJSONObject("hidden") ?: JSONObject(), j.optJSONObject("watched") ?: JSONObject(), j.optJSONArray("myApps") ?: JSONArray(), j.optJSONObject("domains") ?: JSONObject(), j.optJSONObject("posterOv") ?: JSONObject(), if (j.has("postersEs")) j.optBoolean("postersEs", true) else null, if (j.has("stickers")) j.optBoolean("stickers", true) else null, j.optInt("appV", 0))
         } catch (e: Exception) { null }
     }
 
@@ -126,11 +126,15 @@ object Backup {
         val s = Store(c)
         val items = s.manual()
         return JSONObject().put("app", "javi-videoclub").put("version", 1).put("ts", System.currentTimeMillis())
-            .put("count", items.length()).put("manual", items).put("webSites", s.webSites()).put("moved", s.moved()).put("hidden", s.hidden()).put("watched", s.watchedAll()).put("myApps", s.myApps()).put("domains", doms(c)).put("postersEs", s.postersEs).put("stickers", s.stickers).put("posterOv", s.posterOverrides()).toString()
+            .put("count", items.length()).put("manual", items).put("webSites", s.webSites()).put("moved", s.moved()).put("hidden", s.hidden()).put("watched", s.watchedAll()).put("myApps", s.myApps()).put("domains", doms(c)).put("postersEs", s.postersEs).put("stickers", s.stickers).put("posterOv", s.posterOverrides()).put("appV", curV(c)).toString()
     }
 
+    // Número de versión de la app que está instalada (v50 -> 50) y firma de lo que entra en el backup (para saber si cambió algo).
+    fun curV(c: Context): Int = try { Regex("\\d+").find(c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "")?.value?.toIntOrNull() ?: 0 } catch (e: Exception) { 0 }
+    fun sig(c: Context): String { val s = Store(c); return s.manual().toString() + s.webSites().toString() + s.moved().toString() + s.hidden().toString() + s.watchedAll().toString() + s.myApps().toString() + doms(c).toString() + s.postersEs + s.posterOverrides().toString() }
+
     fun saveAsync(c: Context, allowEmpty: Boolean = false) {
-        thread { try { save(c, allowEmpty) } catch (e: Exception) { } }
+        thread { try { save(c, allowEmpty) } catch (e: Exception) { }; try { Drive.autoBackup(c.applicationContext) } catch (e: Throwable) { } }   // v50: y el backup automático a Drive si cambió algo
     }
 
     // Agrega lo que falte (no borra ni duplica). Devuelve cuántos títulos agregó.

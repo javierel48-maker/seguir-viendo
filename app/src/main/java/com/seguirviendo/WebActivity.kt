@@ -244,6 +244,11 @@ class WebActivity : Activity() {
 
             override fun onPageStarted(v: WebView, url: String?, icon: Bitmap?) {
                 errShown = false
+                // v50: cookies de terceros solo mientras estás en OK.ru (su reproductor guarda la sesión en otro dominio); en el resto siguen bloqueadas.
+                try {
+                    val sh = try { android.net.Uri.parse(url ?: "").host ?: "" } catch (e: Exception) { "" }
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(web, videoHost(sh))
+                } catch (e: Throwable) { }
                 cursorPlaced = false; maxTried = false; pseudo = false
                 if (maxed) { maxed = false; bar.visibility = View.VISIBLE; cursor.visibility = View.VISIBLE }
             }
@@ -896,6 +901,6 @@ class WebActivity : Activity() {
     }
 
     override fun onResume() { super.onResume(); if (ready) web.onResume() }
-    override fun onPause() { if (ready) web.onPause(); super.onPause() }
-    override fun onDestroy() { autoClean = false; ui.removeCallbacksAndMessages(null); if (ready) { try { web.destroy() } catch (e: Exception) { } }; super.onDestroy() }
+    override fun onPause() { if (ready) web.onPause(); try { CookieManager.getInstance().flush() } catch (e: Throwable) { }; super.onPause() }   // v50: graba las cookies en disco
+    override fun onDestroy() { try { CookieManager.getInstance().flush() } catch (e: Throwable) { }; autoClean = false; ui.removeCallbacksAndMessages(null); if (ready) { try { web.destroy() } catch (e: Exception) { } }; super.onDestroy() }
 }

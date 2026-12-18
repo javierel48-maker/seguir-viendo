@@ -129,7 +129,8 @@ object Trakt {
     // Capítulo siguiente y cuántos faltan ver (emitidos). id = número de Trakt o código de IMDb (tt...).
     fun progress(s: Store, id: String): Prog {
         val prog = JSONObject(call(s, "GET", "/shows/$id/progress/watched?hidden=false&specials=false").body)
-        val left = (prog.optInt("aired", 0) - prog.optInt("completed", 0)).coerceAtLeast(0)
+        // v50: si Trakt todavía no tiene capítulos emitidos (aired = 0) no se sabe cuántos faltan: -1 = recuadro del contador vacío (0 = vista entera, sin recuadro).
+        val left = if (prog.optInt("aired", 0) <= 0) -1 else (prog.optInt("aired", 0) - prog.optInt("completed", 0)).coerceAtLeast(0)
         val n = prog.optJSONObject("next_episode")
         val sn = n?.optInt("season") ?: 0; val en = n?.optInt("number") ?: 0
         val lw = prog.optString("last_watched_at").takeIf { it.isNotBlank() && it != "null" }

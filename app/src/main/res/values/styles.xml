@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v50: fondo del arranque en el azul oscuro de la app (antes era negro hasta dibujar la primera imagen). -->
+    <style name="AppStart" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/app_start_bg</item>
+    </style>
+</resources>
