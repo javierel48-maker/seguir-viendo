@@ -199,6 +199,16 @@ class Store(private val c: Context) {
     // Años que TMDB no encontró: se vuelve a probar a los 3 días (antes quedaba "sin año" para siempre).
     fun yearMissRecent(id: String): Boolean = c.getSharedPreferences("ymiss", 0).getLong(id, 0L) > System.currentTimeMillis() - 3 * 24 * 3600 * 1000L
     fun setYearMiss(id: String) { c.getSharedPreferences("ymiss", 0).edit().putLong(id, System.currentTimeMillis()).apply() }
+    // v51: títulos de Stremio unidos solos a TMDB por el nombre (id de Stremio -> "m123" película / "t123" serie), y los que no se pudieron unir (se reintenta a los 3 días).
+    fun link(id: String): String? = c.getSharedPreferences("lnk", 0).getString(id, null)
+    fun setLink(id: String, tmdb: Int, tv: Boolean) { c.getSharedPreferences("lnk", 0).edit().putString(id, (if (tv) "t" else "m") + tmdb).apply() }
+    fun nameMissRecent(id: String): Boolean = c.getSharedPreferences("nmiss", 0).getLong(id, 0L) > System.currentTimeMillis() - 3 * 24 * 3600 * 1000L
+    fun setNameMiss(id: String) { c.getSharedPreferences("nmiss", 0).edit().putLong(id, System.currentTimeMillis()).apply() }
+    // v51: de qué caja de Stremio salió una caja manual (para poder volver a Stremio) y quitar el escondido para siempre.
+    fun origin(manualId: String): String? = c.getSharedPreferences("org", 0).getString(manualId, null)
+    fun setOrigin(manualId: String, stremioId: String) { c.getSharedPreferences("org", 0).edit().putString(manualId, stremioId).apply() }
+    fun clearOrigin(manualId: String) { c.getSharedPreferences("org", 0).edit().remove(manualId).apply() }
+    fun unhide(id: String) { p.edit().putString("h", hidden().also { it.remove(id) }.toString()).apply(); bk() }
     fun myApps(): JSONArray {
         val a = try { JSONArray(p.getString("ma", null) ?: return defaultApps()) } catch (e: Exception) { return defaultApps() }
         var hasDl = false

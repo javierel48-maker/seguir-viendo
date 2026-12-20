@@ -14,6 +14,10 @@ class LedgeDrawable(private val w: Int, private val gap: Int, private val presen
     private val p = Paint()
     var focused = -1   // columna de la caja elegida en esta repisa (-1 = ninguna): no se le dibuja la sombra de apoyo
     override fun draw(cv: Canvas) {
+        val t0 = System.nanoTime()
+        try { draw2(cv) } finally { Diag.ledgeNs.addAndGet(System.nanoTime() - t0) }   // v51: tiempo total que llevan las repisas y sombras (para el diagnóstico)
+    }
+    private fun draw2(cv: Canvas) {
         val b = bounds
         val l = b.left.toFloat(); val r = b.right.toFloat(); val t = b.top.toFloat()
         val h9 = 9f * dp

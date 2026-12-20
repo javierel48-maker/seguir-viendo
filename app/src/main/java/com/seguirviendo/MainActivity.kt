@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.text.SpannableString
 import android.text.style.ForegroundColorSpan
@@ -111,7 +112,11 @@ class MainActivity : Activity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false
             addView(logoBox, LinearLayout.LayoutParams(WC, WC))
-            addView(tv(ver, 11f, sky, true, true), LinearLayout.LayoutParams(WC, WC).apply { gravity = Gravity.BOTTOM; leftMargin = dp(7); bottomMargin = dp(1) })
+            addView(LinearLayout(this@MainActivity).apply {   // v51: versión y, abajo entre paréntesis, la versión segura
+                orientation = LinearLayout.VERTICAL
+                addView(tv(ver, 11f, sky, true, true))
+                addView(tv("(" + Drive.safeLabel(this@MainActivity) + " versión segura)", 8f, soft, false, true))
+            }, LinearLayout.LayoutParams(WC, WC).apply { gravity = Gravity.BOTTOM; leftMargin = dp(7); bottomMargin = dp(1) })
             addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
             addView(counter, LinearLayout.LayoutParams(dp(113), dp(62)))
             addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
@@ -187,6 +192,16 @@ class MainActivity : Activity() {
         val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("sync", ExistingPeriodicWorkPolicy.UPDATE,
             PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).setConstraints(net).build())
+        Diag.detail(this, "pantalla armada (fin de onCreate)")
+        window.decorView.viewTreeObserver.addOnDrawListener(object : android.view.ViewTreeObserver.OnDrawListener {
+            var done = false
+            override fun onDraw() {
+                if (!done) {
+                    done = true; Diag.detail(this@MainActivity, "primera imagen dibujada")
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ Diag.mark(this@MainActivity, "· repisas y sombras: ${Diag.ledgeNs.get() / 1000000}ms de dibujo en total") }, 3000)
+                }
+            }
+        })
     }
 
     override fun onResume() {
@@ -198,12 +213,17 @@ class MainActivity : Activity() {
     private fun onResume2() {
         Diag.mark(this, "onResume")
         val s = Store(this)
+        Diag.detail(this, "onResume: empieza backfillInfo")
         backfillInfo()
+        Diag.detail(this, "onResume: backfillInfo listo")
         offerRestoreOnStart(s)
+        Diag.detail(this, "onResume: offerRestoreOnStart listo")
         // La lista guardada se muestra sin esperar a la red. v50: la primera vez se arma recién después de dibujar la primera imagen,
         // así la app aparece enseguida (encabezado y estantería) en lugar de quedar en pantalla negra mientras arma las cajas.
         val showSaved: () -> Unit = {
+            Diag.detail(this, "showSaved: empieza")
             if (Sync.entries.isEmpty() && (s.authKey != null || s.manual().length() > 0)) Sync.load(this)
+            Diag.detail(this, "showSaved: Sync.load listo")
             if (Sync.entries.isNotEmpty()) {
                 login.visibility = View.GONE; shelfFrame.visibility = View.VISIBLE; render()
                 Diag.mark(this, "lista guardada en pantalla (${Sync.entries.size} cajas)")
@@ -361,6 +381,8 @@ class MainActivity : Activity() {
     private fun render(focusId: String? = null) {
         if (!hasWindowFocus() && covers.isNotEmpty()) { pendingRender = true; if (focusId != null) pendingFocusId = focusId; return }
         val es = Sync.entries
+        val tR0 = SystemClock.elapsedRealtime(); var msBoxes = 0L; var msLedges = 0L
+        Diag.detail(this, "render: empieza (${es.size} cajas)")
         counter.set(es)
         val nsig = es.joinToString("|") { it.item.id + it.label + (it.item.videoId ?: "") + it.left + it.item.year + (it.item.poster ?: "") + it.tm + it.tr }
         if (nsig == sig && covers.isNotEmpty()) return   // nada cambió: no se rearma (evita el pestañeo)
@@ -379,17 +401,18 @@ class MainActivity : Activity() {
             for (c in 0 until COLS) {
                 val i = r * COLS + c
                 val lp = LinearLayout.LayoutParams(w, h).apply { rightMargin = if (c < COLS - 1) gap else 0 }
-                if (i < es.size) { val v = cover(es[i], i, w, h); covers.add(v); row.addView(v, lp) }
+                if (i < es.size) { val tB = SystemClock.elapsedRealtime(); val v = cover(es[i], i, w, h); msBoxes += SystemClock.elapsedRealtime() - tB; covers.add(v); row.addView(v, lp) }
                 else row.addView(View(this), lp)   // lugar vacío: no se dibuja ninguna caja
             }
-            shelf.addView(row, LinearLayout.LayoutParams(MP, WC)); val lg = ledge((0 until COLS).map { r * COLS + it < es.size }, w, gap); ledges.add(lg); shelf.addView(lg)
+            shelf.addView(row, LinearLayout.LayoutParams(MP, WC)); val tL = SystemClock.elapsedRealtime(); val lg = ledge((0 until COLS).map { r * COLS + it < es.size }, w, gap); ledges.add(lg); shelf.addView(lg); msLedges += SystemClock.elapsedRealtime() - tL
         }
+        Diag.detail(this, "render: cajas ${msBoxes}ms, repisas/sombras ${msLedges}ms, total ${SystemClock.elapsedRealtime() - tR0}ms")
         if (es.isEmpty()) showEmpty() else {
             val fi = if (focusId != null) es.indexOfFirst { it.item.id == focusId } else -1
             val k = if (fi >= 0) fi else 0
             covers[k].requestFocus(); showInfo(es[k])
         }
-        shelf.post { updateClip(); offerSuggestion() }
+        shelf.post { Diag.detail(this, "render: estantería medida y puesta"); updateClip(); offerSuggestion() }
     }
 
     private fun coverBg(f: Boolean, mv: Boolean = false) = GradientDrawable().apply {
@@ -506,6 +529,7 @@ class MainActivity : Activity() {
             else { opts.add("Capítulos pendientes en Trakt"); acts.add { traktSeries(e) } }
         }
         opts.add("Cambiar dónde la veo"); acts.add { changeWhere(e) }
+        if (manual && Store(this).origin(e.item.id) != null) { opts.add("Volver a Stremio"); acts.add { backToStremio(e) } }
         opts.add("Cambiar carátula"); acts.add { changeCover(e) }
         if (manual && Sync.isManualId(e.item.id)) { opts.add("Vincular a TMDB…"); acts.add { linkTmdb(e) } }
         opts.add("Mover"); acts.add { startMove(e) }
@@ -546,7 +570,9 @@ class MainActivity : Activity() {
                     }
                     val apply = { hit: Tmdb.Hit ->
                         pickAppFor { pkg, label, site ->
-                            Store(this).hide(e.item.id)
+                            val st = Store(this)
+                            st.hide(e.item.id); st.setHiddenRaw(e.item.id, Long.MAX_VALUE)   // v51: escondida para siempre (antes volvía a aparecer sola)
+                            if (hit.id >= 0) st.setOrigin((if (hit.tv) "mt" else "mm") + hit.id, e.item.id)   // para poder volver a Stremio
                             addManual(hit, pkg, label, site)
                             toast("Ahora se ve en $label (la de Stremio quedó escondida)")
                         }
@@ -588,6 +614,14 @@ class MainActivity : Activity() {
         sig = ""
         render(id)
         thread { Sync.rebuild(this) }   // publica el orden nuevo en la fila del inicio
+    }
+
+    // v51: una caja manual que salió de una caja de Stremio vuelve a ser la de Stremio (se saca la manual y reaparece la original).
+    private fun backToStremio(e: Entry) {
+        val st = Store(this); val o = st.origin(e.item.id) ?: return
+        AlertDialog.Builder(this).setTitle("Volver a Stremio").setMessage("Se saca esta caja y vuelve la de Stremio (si Stremio todavía la tiene a medias). ¿Seguro?")
+            .setPositiveButton("Volver") { _, _ -> st.unhide(o); st.removeManual(e.item.id); st.clearOrigin(e.item.id); sync("", ""); toast("Listo: vuelve la de Stremio") }
+            .setNegativeButton("Cancelar", null).show()
     }
 
     private fun removeEntry(e: Entry) {
@@ -1102,7 +1136,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Cuentas y claves  ▸", "Respaldos  ▸", "Mi inicio  ▸", "Apariencia  ▸", "Diagnóstico de arranque")) { _, w ->
             when (w) {
                 0 -> sync("", ""); 1 -> menuCuentas(); 2 -> menuRespaldos(); 3 -> menuInicio(); 4 -> menuApariencia()
-                else -> AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(Diag.report(this)).setPositiveButton("Cerrar", null).show()
+                else -> { val all = Diag.report(this).split("\n"); AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(all.first()).setView(Cols.view(this, all.drop(1))).setPositiveButton("Cerrar", null).show() }
             }
         }.show()
     }

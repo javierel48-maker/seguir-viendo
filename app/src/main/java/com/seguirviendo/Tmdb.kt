@@ -5,9 +5,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object Tmdb {
-    class Hit(val id: Int, val title: String, val english: String, val year: String, val tv: Boolean, val poster: String?)
+    class Hit(val id: Int, val title: String, val english: String, val year: String, val tv: Boolean, val poster: String?) { var es: String = "" }   // v51: es = título en castellano (si TMDB lo dio)
 
-    private fun toHits(arr: org.json.JSONArray?, forced: String?, out: LinkedHashMap<String, Hit>) {
+    private fun toHits(arr: org.json.JSONArray?, forced: String?, out: LinkedHashMap<String, Hit>, lang: String = "en-US") {
         if (arr == null) return
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -21,6 +21,7 @@ object Tmdb {
             val id = o.getInt("id")
             val k = mt + id
             if (!out.containsKey(k)) out[k] = Hit(id, title, eng, date.take(4), mt == "tv", pp?.let { "https://image.tmdb.org/t/p/w342$it" })
+            if (lang == "es-AR") out[k]?.es = eng
         }
     }
 
@@ -35,11 +36,11 @@ object Tmdb {
             try {
                 val e = Uri.encode(base)
                 if (year != null) {
-                    toHits(getJson(key, "/search/movie?include_adult=false&query=$e&year=$year", lang).optJSONArray("results"), "movie", out)
-                    toHits(getJson(key, "/search/tv?include_adult=false&query=$e&first_air_date_year=$year", lang).optJSONArray("results"), "tv", out)
+                    toHits(getJson(key, "/search/movie?include_adult=false&query=$e&year=$year", lang).optJSONArray("results"), "movie", out, lang)
+                    toHits(getJson(key, "/search/tv?include_adult=false&query=$e&first_air_date_year=$year", lang).optJSONArray("results"), "tv", out, lang)
                 } else {
                     val j = getJson(key, "/search/multi?include_adult=false&query=$e", lang)
-                    toHits(j.optJSONArray("results") ?: throw Exception(j.optString("status_message", "Error de TMDB")), null, out)
+                    toHits(j.optJSONArray("results") ?: throw Exception(j.optString("status_message", "Error de TMDB")), null, out, lang)
                 }
             } catch (x: Exception) { err = x }
         }
@@ -100,7 +101,19 @@ object Tmdb {
     }
 
     // Código de TMDB de un título: de Stremio (tt…) o agregado a mano (mm/mt + número). Si no está como lo marca Stremio, prueba con el otro tipo.
+    // v51: títulos de Stremio que TMDB no relaciona por su código y que la app unió sola por el nombre (se llena desde Sync.run).
+    @Volatile var linkOf: ((String) -> Pair<Int, Boolean>?)? = null
+
+    // v51: busca por nombre y devuelve el título solo si hay UNA única coincidencia exacta del mismo tipo (si hay dudas, no une nada).
+    fun uniqueByName(key: String, name: String, tv: Boolean): Hit? {
+        val low = name.lowercase().trim()
+        if (low.length < 2) return null
+        val hits = search(key, name).filter { it.tv == tv && (it.title.lowercase().trim() == low || it.english.lowercase().trim() == low || it.es.lowercase().trim() == low) }
+        return if (hits.size == 1) hits[0] else null
+    }
+
     fun tmdbIdOf(key: String, id: String, tv: Boolean): Pair<Int, Boolean>? {
+        linkOf?.invoke(id)?.let { return it }
         if (id.startsWith("mm")) return id.substring(2).toIntOrNull()?.let { it to false }
         if (id.startsWith("mt")) return id.substring(2).toIntOrNull()?.let { it to true }
         if (!id.startsWith("tt")) return null
@@ -119,9 +132,9 @@ object Tmdb {
     class Pic(val url: String, val label: String, val es: Boolean)
 
     private fun picsOf(key: String, id: Int, tv: Boolean): List<Pic> {
-        val j = getJson(key, "/" + (if (tv) "tv" else "movie") + "/" + id + "/images?include_image_language=es,en,null")
+        val j = getJson(key, "/" + (if (tv) "tv" else "movie") + "/" + id + "/images?include_image_language=es,en,null,fr,de,it,pt,ja,ru")
         val arr = j.optJSONArray("posters") ?: return emptyList()
-        val es = ArrayList<Pic>(); val en = ArrayList<Pic>(); val nl = ArrayList<Pic>()
+        val es = ArrayList<Pic>(); val en = ArrayList<Pic>(); val nl = ArrayList<Pic>(); val ot = ArrayList<Pic>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val fp = o.optString("file_path"); if (fp.isBlank() || fp == "null") continue
@@ -131,9 +144,10 @@ object Tmdb {
                 "es" -> es.add(Pic(url, "Español " + (es.size + 1), true))
                 "en" -> en.add(Pic(url, "Inglés " + (en.size + 1), false))
                 "" -> nl.add(Pic(url, "Sin texto " + (nl.size + 1), false))
+                else -> ot.add(Pic(url, "Otro idioma " + (ot.size + 1), false))   // v51: si solo hay carátulas en otro idioma, igual se ofrecen
             }
         }
-        return es.take(8) + en.take(6) + nl.take(3)
+        return es.take(8) + en.take(6) + nl.take(3) + ot.take(4)
     }
 
     // Todas las carátulas que ofrece TMDB para un título (castellano primero).

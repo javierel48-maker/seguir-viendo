@@ -859,8 +859,9 @@ class WebActivity : Activity() {
         }.toTypedArray()
         val b = AlertDialog.Builder(this).setTitle("Servidores de " + WebUtil.host(siteUrl) + " (tocá uno para cambiarlo)")
             .setNeutralButton("Ver marcos") { _, _ -> showFrames() }.setNegativeButton("Cerrar", null)
-        if (hs.isEmpty()) b.setMessage("Todavía no cargó nada.") else b.setItems(labels) { _, i -> askToggle(hs[i]) }
-        b.show()
+        var dlg: AlertDialog? = null
+        if (hs.isEmpty()) b.setMessage("Todavía no cargó nada.") else b.setView(Cols.view(this, labels.toList()) { i -> dlg?.dismiss(); askToggle(hs[i]) })
+        dlg = b.show()
     }
 
     private fun askToggle(h: String) {

@@ -29,9 +29,14 @@ object Drive {
         } catch (e: Exception) { "No pude conectar con Drive: " + (e.message ?: "error") }
     }
 
+    // v51: la versión segura que se muestra en el encabezado ("v40" hasta que marques otra).
+    fun safeLabel(c: Context): String = c.getSharedPreferences("drv", 0).getString("safe", null) ?: "v40"
+    private fun setSafe(c: Context, v: String) { if (v.isNotBlank()) c.getSharedPreferences("drv", 0).edit().putString("safe", v).apply() }
+
     // Marca una versión como segura: el script guarda zip + APK + backup en su carpeta.
     fun markSafe(c: Context, version: String): String {
         val txt = post(c, JSONObject().put("version", version).put("backup", Backup.build(c)))
+        if (txt.trim().startsWith("OK")) setSafe(c, version)
         return if (txt.trim().startsWith("OK")) "Listo: $version quedó guardada en tu Drive.\n" + txt.trim().removePrefix("OK").trim()
         else if (txt.startsWith("No")) txt else "No se pudo guardar: " + txt.take(200).ifBlank { "sin respuesta" }
     }
@@ -52,6 +57,7 @@ object Drive {
             }
             val bs = ArrayList<String>()
             val ba = j.optJSONArray("backups"); if (ba != null) for (i in 0 until ba.length()) bs.add(ba.getString(i))
+            vs.maxByOrNull { it.version.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }?.let { setSafe(c, it.version) }   // v51: la más nueva guardada es la segura
             Listing(vs, bs)
         } catch (e: Exception) { err = "No entendí la respuesta de Drive."; null }
     }

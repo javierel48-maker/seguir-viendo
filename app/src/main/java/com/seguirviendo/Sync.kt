@@ -198,7 +198,8 @@ object Sync {
         if (lastItems.isEmpty()) lastItems = s.loadItems()
         val f = effFn(s)
         val lc = s.leftJson()
-        val all = (lastItems + manualItems(s)).map { it to f(it) }.sortedByDescending { it.second }.map { it.first }
+        val hid = s.hidden()   // v51: lo escondido también se saca al instante de las cajas (antes esperaba a la próxima sincronización)
+        val all = (lastItems.filter { it.last > hid.optLong(it.id, -1) } + manualItems(s)).map { it to f(it) }.sortedByDescending { it.second }.map { it.first }
         val pov = s.posterOverrides(); val pes = s.postersEs
         return all.map { x0 ->
             val pp = pov.optString(x0.id).takeIf { it.isNotBlank() } ?: (if (pes) s.posterEsCache(x0.id)?.takeIf { it.isNotBlank() } else null) ?: x0.poster
@@ -289,13 +290,15 @@ object Sync {
     fun run(c: Context, early: (() -> Unit)? = null): String {
         val s = Store(c)
         val key = s.authKey ?: return "Falta iniciar sesión"
+        val appc = c.applicationContext
+        Tmdb.linkOf = { id -> Store(appc).link(id)?.let { v -> v.substring(1).toIntOrNull()?.let { n -> n to (v[0] == 't') } } }   // v51
         val lib = Stremio.inProgress(key)
         val hid = s.hidden()
         val tk = s.tmdbKey
         val base = lib.items.filter { it.last > hid.optLong(it.id, -1) }
         // Pasada 1 (rápida): solo con los años que ya se conocen. Se muestra enseguida.
         val first = base.map { x ->
-            if (x.year.isNotBlank() || !x.id.startsWith("tt")) x
+            if (x.year.isNotBlank()) x
             else { val y = s.yearCache(x.id); if (y.isNullOrBlank()) x else Item(x.id, x.name, x.type, x.poster, x.videoId, x.offset, x.duration, x.last, y) }
         }
         lastItems = first
@@ -305,7 +308,7 @@ object Sync {
         // Pasada 2 (lenta): completa los años que faltan desde TMDB (hasta 25 por vez) y los recuerda.
         var pedidos = 0
         var cambio = false
-        val list = first.map { x ->
+        var list = first.map { x ->
             if (x.year.isNotBlank() || !x.id.startsWith("tt") || !s.yearCache(x.id).isNullOrBlank() || s.yearMissRecent(x.id) || tk.isNullOrBlank() || pedidos >= 25) x
             else {
                 pedidos++
@@ -315,6 +318,22 @@ object Sync {
             }
         }
         if (cambio) { lastItems = list; s.saveItems(list) }
+        // Pasada 2b (v51): títulos de Stremio que siguen sin año (código que TMDB no relaciona): se buscan por el nombre y se unen solos a TMDB,
+        // pero solo si hay UNA única coincidencia exacta del mismo tipo. Hasta 4 por vez; los que no se pudieron se reintentan a los 3 días.
+        if (!tk.isNullOrBlank()) {
+            var nb = 0; var ch2 = false
+            val l2 = list.map { x ->
+                if (x.year.isNotBlank() || nb >= 4 || s.nameMissRecent(x.id)) x
+                else {
+                    nb++
+                    var fallo = false
+                    val h = try { Tmdb.uniqueByName(tk, x.name, x.type != "movie") } catch (e: Exception) { fallo = true; null }
+                    if (h == null) { if (!fallo) s.setNameMiss(x.id); x }
+                    else { s.setLink(x.id, h.id, h.tv); if (h.year.isNotBlank()) s.setYearCache(x.id, h.year); ch2 = true; Item(x.id, x.name, x.type, x.poster, x.videoId, x.offset, x.duration, x.last, h.year) }
+                }
+            }
+            if (ch2) { list = l2; lastItems = list; s.saveItems(list) }
+        }
         // Pasada 3: carátulas en castellano (hasta 40 por vez, se recuerdan). Solo si está activado y hay clave de TMDB.
         if (s.postersEs && !tk.isNullOrBlank()) {
             var n = 0; var ch = false
