@@ -162,12 +162,14 @@ class WebActivity : Activity() {
         }
         button("Marcar", "serie", yellow) { saveLink() }
         button("Buscar", "por nombre", yellow) { searchAgain() }
+        button("Nombre", "de búsqueda", yellow) { editSearchName() }
         button("Borrar", "enlace", yellow) { clearLink() }
         button("Agregar", "caja nueva", magenta) { addToShelf() }
         button("◀ Cap", "anterior", sky) { navChapter(-1) }
         button("Cap ▶", "siguiente", sky) { navChapter(1) }
         button("Visto", "capítulo", yellow) { markSeen() }
         button("Pausa", "pausa/sigue", yellow) { togglePause() }
+        button("Subtít.", "del video", sky) { pickCaptions() }
         button("Maximizar", "completa", sky) { toggleMax() }
         button("Limpiar", "carteles", sky) { cleanOverlays() }
         button("Dominios", "y opciones", sky) { showHosts() }
@@ -786,15 +788,62 @@ class WebActivity : Activity() {
     }
 
     // Escribe el título en el buscador de la página y lo envía (sirve para la mayoría de los sitios).
+    // v52: sin puntos suspensivos ni signos raros (TMDB escribe "Título..." y las páginas suelen tenerlo sin eso); o el nombre que el usuario guardó para esta caja.
+    private fun searchTerm(): String {
+        val saved = if (itemId.isBlank()) null else Store(this).searchName(itemId)
+        if (saved != null) return saved
+        val t = itemName.replace("…", " ").replace(Regex("\\.{2,}"), " ").replace(Regex("[¿?¡!\"“”]"), " ").replace(Regex("\\s+"), " ").trim().trimEnd(':', ';', ',', '.', ' ')
+        return if (t.isBlank()) itemName else t
+    }
+
+    private fun editSearchName() {
+        if (freeMode) { say("Esto funciona dentro de una caja"); return }
+        val input = EditText(this)
+        input.inputType = InputType.TYPE_CLASS_TEXT; input.setSingleLine(); input.imeOptions = EditorInfo.IME_ACTION_DONE
+        input.setText(searchTerm()); input.selectAll()
+        val dlg = AlertDialog.Builder(this).setTitle("Nombre para buscar en las páginas").setView(input)
+            .setPositiveButton("Guardar y buscar", null).setNeutralButton("Volver al original", null).setNegativeButton("Salir", null).create()
+        val save = { n: String ->
+            Store(this).setSearchName(itemId, n); dlg.dismiss()
+            pendingSearch = true; say("Busco: " + searchTerm()); web.loadUrl(siteUrl)
+        }
+        dlg.setOnShowListener {
+            dlg.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener { val n = input.text.toString().trim(); if (n.isNotBlank()) save(n) }
+            dlg.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener { save("") }
+        }
+        input.setOnEditorActionListener { _, _, _ -> val n = input.text.toString().trim(); if (n.isNotBlank()) save(n); true }
+        input.setOnKeyListener { _, code, ev ->
+            if (code == KeyEvent.KEYCODE_DPAD_DOWN && ev.action == KeyEvent.ACTION_DOWN) { dlg.getButton(DialogInterface.BUTTON_POSITIVE).requestFocus(); true } else false
+        }
+        dlg.show()
+    }
+
+    // v52: subtítulos del reproductor JW Player (LookMovie2 y similares) elegidos desde una lista propia, sin usar el menú CC de la página, que se cerraba solo.
+    private fun pickCaptions() {
+        val js = "(function(){try{var p=jwplayer();var l=p.getCaptionsList()||[];var o=[];for(var i=0;i<l.length;i++){o.push(String(l[i].label||l[i].id||('Pista '+i)));}return JSON.stringify({c:p.getCurrentCaptions(),l:o});}catch(e){return '';}})()"
+        web.evaluateJavascript(js) { r ->
+            val raw = try { org.json.JSONArray("[" + (r ?: "\"\"") + "]").getString(0) } catch (e: Exception) { "" }
+            if (raw.isBlank()) { say("No encontré el reproductor de subtítulos en esta página"); return@evaluateJavascript }
+            try {
+                val o = JSONObject(raw); val la = o.getJSONArray("l"); val cur = o.optInt("c", 0)
+                if (la.length() <= 1) { say("Este video no trae subtítulos para elegir"); return@evaluateJavascript }
+                val names = Array(la.length()) { i -> (if (i == cur) "● " else "") + (if (i == 0 && la.getString(0).lowercase().let { it == "off" || it == "apagado" || it == "desactivado" }) "Sin subtítulos" else la.getString(i)) }
+                AlertDialog.Builder(this).setTitle("Subtítulos").setItems(names) { _, i ->
+                    web.evaluateJavascript("(function(){try{jwplayer().setCurrentCaptions($i);return 1;}catch(e){return 0;}})()") { say("Subtítulos: " + la.getString(i)) }
+                }.setNegativeButton("Salir", null).show()
+            } catch (e: Exception) { say("No pude leer los subtítulos de esta página") }
+        }
+    }
+
     private fun autoSearch() {
-        val q = org.json.JSONObject.quote(itemName)
+        val q = org.json.JSONObject.quote(searchTerm())
         val js = "(function(q){var sel='input[type=search],input[name=s],input[name=q],input[name=search],input[name=query],input[name=buscar],input[name=keyword],input[name=keywords],input[placeholder*=uscar],input[placeholder*=earch],input[id*=search],input[class*=search]';" +
             "var els=document.querySelectorAll(sel),inp=null,hid=null;for(var i=0;i<els.length;i++){var e=els[i];if(e.disabled||e.type==='hidden'||e.type==='checkbox'||e.type==='radio'||e.type==='submit')continue;if(e.offsetParent!==null){inp=e;break;}if(!hid)hid=e;}" +
             "inp=inp||hid;if(!inp)return 0;try{var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(inp,q);}catch(x){inp.value=q;}" +
             "['input','change'].forEach(function(n){inp.dispatchEvent(new Event(n,{bubbles:true}));});" +
             "var f=inp.form;if(f){try{if(f.requestSubmit)f.requestSubmit();else f.submit();}catch(x){try{f.submit();}catch(y){}}}" +
             "else{['keydown','keypress','keyup'].forEach(function(n){inp.dispatchEvent(new KeyboardEvent(n,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));});}return 1;})($q)"
-        web.evaluateJavascript(js) { r -> if ((r ?: "0").replace("\"", "") == "1") say("Buscando: $itemName") else say("No encontré el buscador de la página") }
+        web.evaluateJavascript(js) { r -> if ((r ?: "0").replace("\"", "") == "1") say("Buscando: " + searchTerm()) else say("No encontré el buscador de la página") }
     }
 
     // Limpieza automática mientras estás en pantalla maximizada: cada pocos segundos esconde los carteles que aparezcan encima del video.

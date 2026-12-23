@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private val COLS = 9
     private val MAX = 9 * 50   // 50 estantes de 9 cajas
     private val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+    private val stickerPool = java.util.concurrent.Executors.newFixedThreadPool(2)   // v52: etiquetas dibujadas fuera del hilo principal
     private val sky = 0xFF19E3FF.toInt()
     private val night = 0xFF0B1B4D.toInt()
     private val cream = 0xFFEAF6FF.toInt()
@@ -479,8 +480,11 @@ class MainActivity : Activity() {
             // caja que no está en TMDB: fondo negro y el nombre en una etiqueta escrita a mano, un poco arriba de la mitad
             area.setBackgroundColor(0xFF000000.toInt())
             val lw = ((w - dp(4)) * 0.86f).toInt(); val lh = (posterH * 0.32f).toInt()
-            val lbm = Sticker.nameBitmap(x.name, lw * 2, lh * 2); val lm = Sticker.margin(lh * 2) / 2f
-            area.addView(ImageView(this).apply { setImageBitmap(lbm); scaleType = ImageView.ScaleType.FIT_XY },
+            val lm = Sticker.margin(lh * 2) / 2f
+            val nIv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+            val nGot = Sticker.peekName(x.name, lw * 2, lh * 2)
+            if (nGot != null) nIv.setImageBitmap(nGot) else stickerPool.execute { try { val b = Sticker.nameBitmap(x.name, lw * 2, lh * 2); runOnUiThread { nIv.setImageBitmap(b) } } catch (t: Throwable) { } }
+            area.addView(nIv,
                 FrameLayout.LayoutParams(lw + (2 * lm).toInt(), lh + (2 * lm).toInt(), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (posterH * 0.47f - lh / 2f - lm).toInt() })
         }
         else area.addView(tv(x.name, 11f, cream).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(MP, MP))
@@ -497,10 +501,12 @@ class MainActivity : Activity() {
         }
         run {   // etiqueta de año escrita a mano (siempre del mismo tamaño)
             val sw = (0.318f * w).toInt(); val sh = stripH(w) - (0.04f * w).toInt()
-            val bm = Sticker.bitmap(x.year, sw * 2, sh * 2)
-            if (bm != null) {
+            if (Sticker.parse(x.year) != null) {
                 val m = Sticker.margin(sh * 2) / 2f
-                content.addView(ImageView(this).apply { setImageBitmap(bm); scaleType = ImageView.ScaleType.FIT_XY },
+                val yIv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+                val yGot = Sticker.peekYear(x.year, sw * 2, sh * 2)
+                if (yGot != null) yIv.setImageBitmap(yGot) else stickerPool.execute { try { val b = Sticker.bitmap(x.year, sw * 2, sh * 2); if (b != null) runOnUiThread { yIv.setImageBitmap(b) } } catch (t: Throwable) { } }
+                content.addView(yIv,
                     FrameLayout.LayoutParams(sw + (2 * m).toInt(), sh + (2 * m).toInt(), Gravity.START or Gravity.BOTTOM).apply { leftMargin = (0.034f * w - m).toInt(); bottomMargin = bm0 - m.toInt() })
             }
         }
@@ -693,7 +699,7 @@ class MainActivity : Activity() {
         thread {
             try {
                 val ok = Trakt.markMovie(Store(this), id)
-                runOnUiThread { if (ok) { toast("Registrada como vista en Trakt"); removeEntry(e) } else notFound(e) }
+                runOnUiThread { if (ok) { toast("Registrada como vista en Trakt"); try { Store(this).setChk(e.item.id, if (e.tm == 0) 0 else 1, 1) } catch (t: Exception) { }; removeEntry(e) } else notFound(e) }
             } catch (x: Exception) { runOnUiThread { toast("Error: ${x.message}") } }
         }
     }
@@ -1103,7 +1109,7 @@ class MainActivity : Activity() {
     private fun doSearch(key: String, q: String) {
         if (q.isBlank()) return
         thread {
-            try { val hits = Tmdb.search(key, q); runOnUiThread { if (hits.isEmpty()) askAddAnyway(q) else showHits(hits) } }
+            try { val hits = Tmdb.search(key, q); runOnUiThread { if (hits.isEmpty()) askAddAnyway(q) else showHits(hits, onNone = { addOwnName(q) }) } }
             catch (e: Exception) { runOnUiThread { Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_LONG).show() } }
         }
     }
@@ -1111,11 +1117,14 @@ class MainActivity : Activity() {
     // TMDB no la encuentra: se puede agregar igual (caja negra con el nombre a mano y los círculos Falta TMDB / Falta Trakt).
     private fun askAddAnyway(q: String) {
         AlertDialog.Builder(this).setTitle("No la encuentro en TMDB").setMessage("\"$q\" no aparece en TMDB. ¿Agregar igual?")
-            .setPositiveButton("Sí") { _, _ ->
-                AlertDialog.Builder(this).setTitle("¿Es película o serie?")
-                    .setItems(arrayOf("Película", "Serie")) { _, i -> askYear(q, i == 1) }
-                    .setNegativeButton("Salir", null).show()
-            }.setNegativeButton("No", null).show()
+            .setPositiveButton("Sí") { _, _ -> addOwnName(q) }.setNegativeButton("No", null).show()
+    }
+
+    // v52: agregar con el nombre escrito a mano (también cuando TMDB trae resultados pero ninguno es el buscado).
+    private fun addOwnName(q: String) {
+        AlertDialog.Builder(this).setTitle("¿Es película o serie?")
+            .setItems(arrayOf("Película", "Serie")) { _, i -> askYear(q, i == 1) }
+            .setNegativeButton("Salir", null).show()
     }
 
     private fun askYear(q: String, tv: Boolean) {
@@ -1135,7 +1144,7 @@ class MainActivity : Activity() {
     private fun showMoreMenu() {
         AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Cuentas y claves  ▸", "Respaldos  ▸", "Mi inicio  ▸", "Apariencia  ▸", "Diagnóstico de arranque")) { _, w ->
             when (w) {
-                0 -> sync("", ""); 1 -> menuCuentas(); 2 -> menuRespaldos(); 3 -> menuInicio(); 4 -> menuApariencia()
+                0 -> { Sync.forcedDone.clear(); Sync.forceBands = true; sync("", "") }; 1 -> menuCuentas(); 2 -> menuRespaldos(); 3 -> menuInicio(); 4 -> menuApariencia()
                 else -> { val all = Diag.report(this).split("\n"); AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(all.first()).setView(Cols.view(this, all.drop(1))).setPositiveButton("Cerrar", null).show() }
             }
         }.show()
@@ -1267,13 +1276,14 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun showHits(h: List<Tmdb.Hit>, onPick: (Tmdb.Hit) -> Unit = { pickApp(it) }) {
+    private fun showHits(h: List<Tmdb.Hit>, onNone: (() -> Unit)? = null, onPick: (Tmdb.Hit) -> Unit = { pickApp(it) }) {
         if (h.isEmpty()) { Toast.makeText(this, "Sin resultados", Toast.LENGTH_LONG).show(); return }
         val names = h.map {
             it.title + (if (it.english.isNotBlank() && it.english != it.title) " / ${it.english}" else "") +
                 (if (it.year.isNotBlank()) " (${it.year})" else "") + " · " + (if (it.tv) "Serie" else "Película")
-        }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("¿Cuál es?").setItems(names) { _, i -> onPick(h[i]) }.setNegativeButton("Salir", null).show()
+        }.toMutableList()
+        if (onNone != null) names.add("Ninguna: agregar con mi nombre")
+        AlertDialog.Builder(this).setTitle("¿Cuál es?").setItems(names.toTypedArray()) { _, i -> if (i < h.size) onPick(h[i]) else onNone?.invoke() }.setNegativeButton("Salir", null).show()
     }
 
     private fun installedApps(): List<Pair<String, String>> {

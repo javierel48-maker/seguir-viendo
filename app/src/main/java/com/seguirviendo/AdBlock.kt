@@ -160,7 +160,7 @@ best.click();return 'C';})(__D__)
     // y no toca nada que tenga adentro un video o el reproductor (ok.ru).
     val CLEAN_OVERLAYS_JS = """
 (function(){var n=0,W=innerWidth,H=innerHeight,A=W*H;
-function keep(e){return e.tagName==='VIDEO'||e.hasAttribute('data-svmax')||e.hasAttribute('data-svsv')||!!e.querySelector('video,[data-svmax],iframe[src*="ok.ru"],iframe[src*="okcdn"]')||(e.tagName==='IFRAME'&&/ok\.ru|okcdn|streamhg|hglink/i.test(e.src||''));}
+function keep(e){try{if(e.closest&&e.closest('.jwplayer,[class*="jw-"],.plyr,.video-js,.vjs-menu'))return true;}catch(x){}return e.tagName==='VIDEO'||e.hasAttribute('data-svmax')||e.hasAttribute('data-svsv')||!!e.querySelector('video,[data-svmax],iframe[src*="ok.ru"],iframe[src*="okcdn"]')||(e.tagName==='IFRAME'&&/ok\.ru|okcdn|streamhg|hglink/i.test(e.src||''));}
 function area(e){var r=e.getBoundingClientRect();var a=r.width*r.height;var k=e.children;for(var i=0;i<k.length;i++){var q=k[i].getBoundingClientRect();a=Math.max(a,q.width*q.height);}
 if(e.shadowRoot){e.shadowRoot.querySelectorAll('*').forEach(function(s){var q=s.getBoundingClientRect();a=Math.max(a,q.width*q.height);});}return a;}
 var AD=/shein|shop-mora|ltwebstatic|tiktok|doubleclick|googlesyndication|adsterra|exoclick|\.cfd|\.rest|popads|propeller/i;
@@ -177,7 +177,7 @@ return n;})()
 
     // Vigila la página: lo que se agrega DESPUÉS de cargar y queda flotando grande encima (cartel de publicidad) se esconde solo.
     const val OBS_JS = "(function(){if(window.__svobs)return;window.__svobs=1;var q=[],t=null;" +
-        "function keep(e){return e.tagName==='VIDEO'||e.hasAttribute('data-svmax')||e.hasAttribute('data-svsv')||!!e.querySelector('video,[data-svmax],iframe[src*=\"ok.ru\"],iframe[src*=\"okcdn\"]')||(e.tagName==='IFRAME'&&/ok\\.ru|okcdn|streamhg|hglink/i.test(e.src||''));}" +
+        "function keep(e){try{if(e.closest&&e.closest('.jwplayer,[class*=\"jw-\"],.plyr,.video-js,.vjs-menu'))return true;}catch(x){}return e.tagName==='VIDEO'||e.hasAttribute('data-svmax')||e.hasAttribute('data-svsv')||!!e.querySelector('video,[data-svmax],iframe[src*=\"ok.ru\"],iframe[src*=\"okcdn\"]')||(e.tagName==='IFRAME'&&/ok\\.ru|okcdn|streamhg|hglink/i.test(e.src||''));}" +
         "function chk(){t=null;var W=innerWidth,H=innerHeight;q.forEach(function(e){try{if(!e.isConnected)return;var cs=getComputedStyle(e);if(cs.display==='none')return;" +
         "var fx=cs.position==='fixed',ab=cs.position==='absolute'&&(parseInt(cs.zIndex)||0)>=1000;if(!fx&&!ab)return;if(keep(e))return;" +
         "var r=e.getBoundingClientRect();if(r.width*r.height<W*H*0.1)return;e.style.setProperty('display','none','important');}catch(x){}});q=[];}" +

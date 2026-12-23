@@ -21,7 +21,7 @@ object Cols {
             val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
             for (i in col * per until minOf(lines.size, (col + 1) * per)) {
                 val tv = TextView(c).apply {
-                    text = lines[i]; textSize = sp; setTextColor(Color.WHITE); setPadding(dp(6), dp(3), dp(6), dp(3)); maxLines = 2
+                    text = lines[i]; textSize = sp; setTextColor(Color.WHITE); setPadding(dp(6), dp(3), dp(6), dp(3)); maxLines = 4
                     if (onClick != null) {
                         isFocusable = true; isClickable = true
                         fun bg(f: Boolean) = GradientDrawable().apply { cornerRadius = dp(4).toFloat(); setColor(if (f) 0x5519E3FF else 0x00000000) }

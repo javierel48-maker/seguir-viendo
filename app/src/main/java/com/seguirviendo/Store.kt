@@ -206,6 +206,9 @@ class Store(private val c: Context) {
     fun setNameMiss(id: String) { c.getSharedPreferences("nmiss", 0).edit().putLong(id, System.currentTimeMillis()).apply() }
     // v51: de qué caja de Stremio salió una caja manual (para poder volver a Stremio) y quitar el escondido para siempre.
     fun origin(manualId: String): String? = c.getSharedPreferences("org", 0).getString(manualId, null)
+    // v52: nombre con el que se busca esta caja en las páginas (editable). Vacío = el nombre de la caja sin puntuación rara.
+    fun searchName(id: String): String? = c.getSharedPreferences("snm", 0).getString(id, null)?.takeIf { it.isNotBlank() }
+    fun setSearchName(id: String, n: String) { c.getSharedPreferences("snm", 0).edit().putString(id, n.trim()).apply() }
     fun setOrigin(manualId: String, stremioId: String) { c.getSharedPreferences("org", 0).edit().putString(manualId, stremioId).apply() }
     fun clearOrigin(manualId: String) { c.getSharedPreferences("org", 0).edit().remove(manualId).apply() }
     fun unhide(id: String) { p.edit().putString("h", hidden().also { it.remove(id) }.toString()).apply(); bk() }

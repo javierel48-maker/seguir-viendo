@@ -127,19 +127,23 @@ object Sync {
 
     // Pasada 4: ¿la caja manual está en TMDB y en Trakt? Hasta 12 por vez. Lo completo no se vuelve a mirar; lo incompleto, una vez por día.
     // Una caja sin TMDB se busca por nombre (y año si lo hay): si aparece, se deja guardada la coincidencia y la app le pregunta al usuario.
+    // v52: la primera sincronización al abrir la app y "Sincronizar ahora" vuelven a mirar las cajas incompletas sin esperar el día.
+    @Volatile var forceBands = true
+    val forcedDone: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     fun checkBands(s: Store, items: List<Item>): Boolean {
         if (!s.stickers) return false
         val tk = s.tmdbKey; val trOk = Trakt.hasKeys(s)
+        val force = forceBands; var capped = false
         var n = 0; var changed = false
         for (x in items) {
-            if (n >= 12) break
+            if (n >= 12) { capped = true; break }
             if (!isManualId(x.id)) continue
             val cur = s.chk(x.id)
             if (cur != null && cur.tm == 1 && cur.tr == 1) continue
-            val old = System.currentTimeMillis() - (cur?.t ?: 0L) > 24 * 3600 * 1000L
+            val old = (force && x.id !in forcedDone) || System.currentTimeMillis() - (cur?.t ?: 0L) > 24 * 3600 * 1000L
             val moreKnown = cur != null && cur.tr == -1 && trOk
             if (cur != null && !old && !moreKnown) continue
-            n++
+            n++; forcedDone.add(x.id)
             try {
                 val tv = x.type != "movie"
                 val id = x.id
@@ -155,6 +159,7 @@ object Sync {
                 s.setChk(id, tm, tr)
             } catch (e: Exception) { }
         }
+        if (!capped) forceBands = false
         return changed
     }
 
