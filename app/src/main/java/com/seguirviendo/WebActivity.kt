@@ -154,7 +154,7 @@ class WebActivity : Activity() {
         setupWeb()
 
         val sky = 0xFF19E3FF.toInt(); val yellow = 0xFFFFD23F.toInt(); val magenta = 0xFFFF2E93.toInt()
-        button("Atrás", "volver", sky) { if (web.canGoBack()) web.goBack() else say("Estás en la primera página. Salir te lleva a la estantería") }
+        button("Atrás", "volver", sky) { goBackSmart() }
         button("Inicio", "portada", sky) { web.loadUrl(siteUrl) }
         btnSerie = button("Serie", "guardada", if (seriesUrl.isBlank()) 0xFF7A8AB8.toInt() else yellow) {
             if (freeMode) say("Esto funciona dentro de una caja")
@@ -255,9 +255,17 @@ class WebActivity : Activity() {
                 if (maxed) { maxed = false; bar.visibility = View.VISIBLE; cursor.visibility = View.VISIBLE }
             }
 
+            // v53: si el navegador interno se queda sin memoria, la app NO se cae: avisa y vuelve a la estantería.
+            override fun onRenderProcessGone(v: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                try { ExitLog.note(applicationContext, "el navegador interno " + (if (detail.didCrash()) "se cayó" else "lo cerró el sistema por falta de memoria") + " en " + WebUtil.host(siteUrl)) } catch (e: Throwable) { }
+                runOnUiThread { android.widget.Toast.makeText(this@WebActivity, "El navegador interno se quedó sin memoria. Vuelvo a la estantería.", android.widget.Toast.LENGTH_LONG).show(); finish() }
+                return true
+            }
+
             override fun onPageFinished(v: WebView, url: String?) {
                 val uh = try { android.net.Uri.parse(url ?: "").host ?: "" } catch (e: Exception) { "" }
                 val up = try { android.net.Uri.parse(url ?: "").path ?: "" } catch (e: Exception) { "" }
+                try { ExitLog.screen(applicationContext, "navegador: " + uh + up.take(40)) } catch (e: Throwable) { }
                 // En las listas y el login de OK.ru no se limpia nada solo (escondía el menú de tres rayas); en el reproductor sí.
                 val okList = videoHost(uh) && !up.contains("videoembed")
                 if (cleanOn && !okList) v.evaluateJavascript(AdBlock.CLEAN_JS, null); v.evaluateJavascript(AdBlock.FS_JS, null); if (!okList) v.evaluateJavascript(AdBlock.OBS_JS, null)
@@ -399,6 +407,19 @@ class WebActivity : Activity() {
         }
     }
 
+    // v53: Atrás que no se queda trabado: si la página no vuelve (reemplaza su propio historial), abre la portada del sitio.
+    private fun goBackSmart() {
+        if (web.canGoBack()) {
+            val before = web.url
+            web.goBack()
+            ui.postDelayed({
+                if (ready && full == null && web.url == before) { say("No pudo volver: abro la portada del sitio"); web.loadUrl(siteUrl) }
+            }, 1800)
+        } else if ((web.url ?: "") != siteUrl && siteUrl.isNotBlank()) { say("Primera página: abro la portada del sitio"); web.loadUrl(siteUrl) }
+        else say("Estás en la primera página. Salir te lleva a la estantería")
+    }
+
+    private var upTop = 0
     private fun hideFull() {
         noFsUntil = SystemClock.uptimeMillis() + 4000   // corta el bucle: OK.ru vuelve a pedir pantalla completa apenas la cerrás
         val v = full ?: run { content.visibility = View.VISIBLE; return }
@@ -431,7 +452,7 @@ class WebActivity : Activity() {
         if (!ready) return super.dispatchKeyEvent(ev)
         val k = ev.keyCode
         if (k == KeyEvent.KEYCODE_BACK) {
-            if (ev.action == KeyEvent.ACTION_UP) { if (full != null) hideFull() else if (maxed) { if (cleanOn && !pseudo) web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null); toggleMax() } else if (web.canGoBack()) web.goBack() else finish() }
+            if (ev.action == KeyEvent.ACTION_UP) { if (full != null) hideFull() else if (maxed) { if (cleanOn && !pseudo) web.evaluateJavascript(AdBlock.CLEAN_OVERLAYS_JS, null); toggleMax() } else if (web.canGoBack()) goBackSmart() else finish() }
             return true
         }
         if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) {
@@ -476,7 +497,10 @@ class WebActivity : Activity() {
             KeyEvent.KEYCODE_DPAD_LEFT -> cx -= step
             KeyEvent.KEYCODE_DPAD_RIGHT -> cx += step
             KeyEvent.KEYCODE_DPAD_UP ->
-                if (full == null && cy <= barH + 40 * d && cy > barH && web.canScrollVertically(-1)) web.scrollBy(0, -scroll) else cy -= step
+                if (full != null && cy <= PADT + 8 * d) {   // v53: en la pantalla completa propia del video, dos veces arriba en el borde = salir (para volver a la barra)
+                    upTop++
+                    if (upTop >= 2) { upTop = 0; hideFull(); say("Salí de la pantalla completa") }
+                } else if (full == null && cy <= barH + 40 * d && cy > barH && web.canScrollVertically(-1)) web.scrollBy(0, -scroll) else { upTop = 0; cy -= step }
             KeyEvent.KEYCODE_DPAD_DOWN ->
                 if (full == null && cy >= h - 40 * d && web.canScrollVertically(1)) web.scrollBy(0, scroll) else cy += step
         }
@@ -818,19 +842,34 @@ class WebActivity : Activity() {
         dlg.show()
     }
 
-    // v52: subtítulos del reproductor JW Player (LookMovie2 y similares) elegidos desde una lista propia, sin usar el menú CC de la página, que se cerraba solo.
+    // v53: subtítulos del video, elegidos desde una lista nuestra (con flechas) sin usar el menú CC de la página, que se achica y no deja bajar.
+    // Busca en tres lugares: la lista del reproductor JW, el menú de subtítulos de la propia página (si está abierto) y las pistas del video.
     private fun pickCaptions() {
-        val js = "(function(){try{var p=jwplayer();var l=p.getCaptionsList()||[];var o=[];for(var i=0;i<l.length;i++){o.push(String(l[i].label||l[i].id||('Pista '+i)));}return JSON.stringify({c:p.getCurrentCaptions(),l:o});}catch(e){return '';}})()"
+        val js = """(function(){var R={s:'',c:0,l:[],i:''};
+try{var p=jwplayer();var l=p.getCaptionsList()||[];R.i='jw:'+l.length;if(l.length>1){R.s='jw';R.c=p.getCurrentCaptions();for(var i=0;i<l.length;i++)R.l.push(String(l[i].label||l[i].id||('Pista '+i)));return JSON.stringify(R);}}catch(e){R.i='sin jw'}
+try{var all=document.querySelectorAll('div,ul,section,aside'),pn=null;
+for(var i=0;i<all.length;i++){var e=all[i],t=e.textContent||'';if(t.indexOf('Subtitle Sync')>=0&&t.indexOf('Off')>=0&&t.length<4000){if(!pn||pn.contains(e))pn=e;}}
+if(pn){var SK={'Subtitle Upload':1,'Subtitle Settings':1,'Subtitle Sync':1,'+':1,'-':1,'\u2013':1,'\u2212':1,'x':1,'X':1,'\u00d7':1,'\u2715':1,'Off':0};
+var els=pn.querySelectorAll('*'),n=0,seen={};
+for(var k=0;k<els.length;k++){var q=els[k];if(q.children.length>0)continue;var tx=(q.textContent||'').trim();if(!tx||tx.length>30)continue;if(SK[tx]===1)continue;if(/^[-+]?[0-9.]+s$/.test(tx))continue;if(seen[tx])continue;seen[tx]=1;q.setAttribute('data-svsub',String(n));R.l.push(tx);n++;}
+R.i+=' dom:'+n;if(n>1){R.s='dom';return JSON.stringify(R);}}}catch(e){R.i+=' dom-err'}
+try{var v=document.querySelector('video');if(v&&v.textTracks){R.i+=' tt:'+v.textTracks.length;if(v.textTracks.length>0){R.s='tt';R.l.push('Sin subtítulos');for(var j=0;j<v.textTracks.length;j++){var tt=v.textTracks[j];R.l.push(String(tt.label||tt.language||('Pista '+j)));}return JSON.stringify(R);}}}catch(e){}
+return JSON.stringify(R);})()"""
         web.evaluateJavascript(js) { r ->
             val raw = try { org.json.JSONArray("[" + (r ?: "\"\"") + "]").getString(0) } catch (e: Exception) { "" }
-            if (raw.isBlank()) { say("No encontré el reproductor de subtítulos en esta página"); return@evaluateJavascript }
+            if (raw.isBlank()) { say("No pude leer los subtítulos de esta página"); return@evaluateJavascript }
             try {
-                val o = JSONObject(raw); val la = o.getJSONArray("l"); val cur = o.optInt("c", 0)
-                if (la.length() <= 1) { say("Este video no trae subtítulos para elegir"); return@evaluateJavascript }
-                val names = Array(la.length()) { i -> (if (i == cur) "● " else "") + (if (i == 0 && la.getString(0).lowercase().let { it == "off" || it == "apagado" || it == "desactivado" }) "Sin subtítulos" else la.getString(i)) }
-                AlertDialog.Builder(this).setTitle("Subtítulos").setItems(names) { _, i ->
-                    web.evaluateJavascript("(function(){try{jwplayer().setCurrentCaptions($i);return 1;}catch(e){return 0;}})()") { say("Subtítulos: " + la.getString(i)) }
-                }.setNegativeButton("Salir", null).show()
+                val o = JSONObject(raw); val la = o.getJSONArray("l"); val src = o.optString("s"); val cur = o.optInt("c", 0)
+                if (src.isBlank() || la.length() == 0) { say("No encontré subtítulos para elegir (" + o.optString("i") + "). Abrí el menú CC de la página y volvé a tocar Subtít."); return@evaluateJavascript }
+                val names = Array(la.length()) { i -> (if (src == "jw" && i == cur) "● " else "") + (if (src == "jw" && i == 0 && la.getString(0).lowercase().let { it == "off" || it == "apagado" || it == "desactivado" }) "Sin subtítulos" else la.getString(i)) }
+                Cols.pick(this, "Subtítulos", names) { i ->
+                    val act = when (src) {
+                        "jw" -> "jwplayer().setCurrentCaptions($i)"
+                        "dom" -> "(function(){var e=document.querySelector('[data-svsub=\"$i\"]');if(!e)return 0;e.click();return 1;})()"
+                        else -> "(function(){var v=document.querySelector('video');if(!v)return 0;for(var j=0;j<v.textTracks.length;j++){v.textTracks[j].mode=(j+1===$i)?'showing':'disabled';}return 1;})()"
+                    }
+                    web.evaluateJavascript("(function(){try{return " + act + ";}catch(e){return 0;}})()") { say("Subtítulos: " + la.getString(i)) }
+                }
             } catch (e: Exception) { say("No pude leer los subtítulos de esta página") }
         }
     }
@@ -910,7 +949,7 @@ class WebActivity : Activity() {
             .setNeutralButton("Ver marcos") { _, _ -> showFrames() }.setNegativeButton("Cerrar", null)
         var dlg: AlertDialog? = null
         if (hs.isEmpty()) b.setMessage("Todavía no cargó nada.") else b.setView(Cols.view(this, labels.toList()) { i -> dlg?.dismiss(); askToggle(hs[i]) })
-        dlg = b.show()
+        dlg = b.showWide(this)
     }
 
     private fun askToggle(h: String) {
@@ -919,9 +958,14 @@ class WebActivity : Activity() {
         val blocked = blockedNow(android.net.Uri.parse("https://$h/"))
         val title = if (blocked) "Desbloquear $h" else "Bloquear $h"
         val msg = if (blocked) "Vale solo para $sh. Puede traer publicidad. La página se recarga. ¿Desbloquear?" else "Vale solo para $sh. La página se recarga. ¿Bloquear?"
-        AlertDialog.Builder(this).setTitle(title).setMessage(msg)
-            .setPositiveButton(if (blocked) "Desbloquear" else "Bloquear") { _, _ -> toggleDomain(h, blocked) }
-            .setNegativeButton("Cancelar", null).show()
+        val parts = h.split(".")
+        val parent = if (parts.size >= 3) parts.takeLast(2).joinToString(".") else ""
+        val b = AlertDialog.Builder(this).setTitle(title).setMessage(msg)
+            .setPositiveButton(if (blocked) (if (parent.isNotEmpty()) "Solo este" else "Desbloquear") else "Bloquear") { _, _ -> toggleDomain(h, blocked) }
+            .setNegativeButton("Cancelar", null)
+        // v53: los servidores de video suelen ser srv351, srv353… del mismo dominio: se puede desbloquear todo el dominio de una vez
+        if (blocked && parent.isNotEmpty()) b.setNeutralButton("Todo $parent") { _, _ -> toggleDomain(parent, true) }
+        b.show()
     }
 
     private fun toggleDomain(h: String, wasBlocked: Boolean) {
@@ -930,7 +974,7 @@ class WebActivity : Activity() {
         if (wasBlocked) { b.remove(h); u.add(h) } else { u.remove(h); b.add(h) }
         unb = u; bkd = b
         opts.edit().putStringSet("ub_$sh", HashSet(u)).putStringSet("bk_$sh", HashSet(b)).apply()
-        seen[h] = !wasBlocked
+        if (seen.containsKey(h)) seen[h] = !wasBlocked
         Backup.saveAsync(applicationContext)
         say((if (wasBlocked) "Desbloqueado: " else "Bloqueado: ") + h + ". Recargo la página")
         web.reload()
@@ -950,7 +994,7 @@ class WebActivity : Activity() {
         }
     }
 
-    override fun onResume() { super.onResume(); if (ready) web.onResume() }
+    override fun onResume() { super.onResume(); if (ready) { web.onResume(); try { ExitLog.screen(this, "navegador: " + WebUtil.host(web.url ?: siteUrl)) } catch (e: Throwable) { } } }
     override fun onPause() { if (ready) web.onPause(); try { CookieManager.getInstance().flush() } catch (e: Throwable) { }; super.onPause() }   // v50: graba las cookies en disco
     override fun onDestroy() { try { CookieManager.getInstance().flush() } catch (e: Throwable) { }; autoClean = false; ui.removeCallbacksAndMessages(null); if (ready) { try { web.destroy() } catch (e: Exception) { } }; super.onDestroy() }
 }

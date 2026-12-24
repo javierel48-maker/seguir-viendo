@@ -28,6 +28,15 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
+class BmpCache(maxBytes: Int) {
+    private val lru = object : android.util.LruCache<String, Bitmap>(maxBytes) { override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount }
+    operator fun get(k: String): Bitmap? = lru.get(k)
+    operator fun set(k: String, v: Bitmap) { lru.put(k, v) }
+    fun clear() { lru.evictAll() }
+    fun count(): Int = lru.snapshot().size
+    fun maxMb(): Int = lru.maxSize() / 1048576
+}
+
 class MainActivity : Activity() {
     private val COLS = 9
     private val MAX = 9 * 50   // 50 estantes de 9 cajas
@@ -66,7 +75,8 @@ class MainActivity : Activity() {
     private var sig = ""
     private val covers = ArrayList<View>()
     private lateinit var counter: TvCounter
-    private val cache = HashMap<String, Bitmap>()
+    // v53: carátulas en memoria con tope (1/8 de la memoria que el sistema le deja a la app); si falta memoria se sueltan solas.
+    private val cache = BmpCache(maxOf(8 * 1048576L, Runtime.getRuntime().maxMemory() / 8L).toInt())
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun tv(t: CharSequence, sp: Float, color: Int, bold: Boolean = false, italic: Boolean = false) = TextView(this).apply {
@@ -211,7 +221,32 @@ class MainActivity : Activity() {
         try { onResume2() } catch (t: Throwable) { crashShown = true; try { crashScreen(traceOf(t)) } catch (x: Throwable) { } }
     }
     private var firstResume = true
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+            try { cache.clear(); Sticker.trim(); ExitLog.note(this, "memoria justa (aviso $level): se soltaron carátulas de la memoria") } catch (e: Throwable) { }
+        }
+    }
+
+    // v53: líneas de memoria y de cierres anteriores para el Diagnóstico.
+    private fun memLines(): List<String> {
+        val l = ArrayList<String>()
+        try {
+            val rt = Runtime.getRuntime()
+            l.add("Memoria de la app: usa " + (rt.totalMemory() - rt.freeMemory()) / 1048576 + " de " + rt.maxMemory() / 1048576 + " MB permitidos")
+            val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
+            l.add("Memoria del aparato: libres " + mi.availMem / 1048576 + " de " + mi.totalMem / 1048576 + " MB" + (if (mi.lowMemory) " (¡justa!)" else ""))
+            l.add("Carátulas en memoria: " + cache.count() + " (tope " + cache.maxMb() + " MB)")
+        } catch (e: Throwable) { }
+        val cl = ExitLog.report(this)
+        l.add("— Cierres anteriores —")
+        if (cl.isEmpty()) l.add("ninguno registrado (Android 11 o más lo informa)") else l.addAll(cl)
+        return l
+    }
+
     private fun onResume2() {
+        ExitLog.screen(this, "estantería")
         Diag.mark(this, "onResume")
         val s = Store(this)
         Diag.detail(this, "onResume: empieza backfillInfo")
@@ -910,12 +945,11 @@ class MainActivity : Activity() {
                 val info = "Backup automático de datos: $bk\nÚltima subida desde esta tele: " + Drive.fmtTs(last) +
                     "\n\nSe guarda un archivo por día en la carpeta \"Javi Videoclub - Backup\" y se conservan los últimos 5."
                 items.add("Backup automático: " + (if (l.backups.isEmpty()) "sin copias todavía" else "${l.backups.size} copias") + " (tocá para ver)")
-                AlertDialog.Builder(this).setTitle(if (l.versions.isEmpty()) "Versiones seguras en Drive (ninguna)" else "Tocá una versión para borrarla de Drive")
-                    .setItems(items.toTypedArray()) { _, w ->
-                        if (w == 0) markSafe()
-                        else if (w == items.size - 1) AlertDialog.Builder(this).setTitle("Backup automático").setMessage(info).setPositiveButton("Cerrar") { _, _ -> driveVersions() }.show()
-                        else confirmDriveDelete(l.versions[w - 1].version)
-                    }.setNegativeButton("Volver") { _, _ -> menuRespaldos() }.show()
+                Cols.pick(this, if (l.versions.isEmpty()) "Versiones seguras en Drive (ninguna)" else "Tocá una versión para borrarla de Drive", items.toTypedArray(), "Volver", { menuRespaldos() }) { w ->
+                    if (w == 0) markSafe()
+                    else if (w == items.size - 1) AlertDialog.Builder(this).setTitle("Backup automático").setMessage(info).setPositiveButton("Cerrar") { _, _ -> driveVersions() }.show()
+                    else confirmDriveDelete(l.versions[w - 1].version)
+                }
             }
         }
     }
@@ -1145,7 +1179,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setItems(arrayOf("Sincronizar ahora", "Cuentas y claves  ▸", "Respaldos  ▸", "Mi inicio  ▸", "Apariencia  ▸", "Diagnóstico de arranque")) { _, w ->
             when (w) {
                 0 -> { Sync.forcedDone.clear(); Sync.forceBands = true; sync("", "") }; 1 -> menuCuentas(); 2 -> menuRespaldos(); 3 -> menuInicio(); 4 -> menuApariencia()
-                else -> { val all = Diag.report(this).split("\n"); AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(all.first()).setView(Cols.view(this, all.drop(1))).setPositiveButton("Cerrar", null).show() }
+                else -> { val all = Diag.report(this).split("\n"); AlertDialog.Builder(this).setTitle("Diagnóstico de arranque").setMessage(all.first()).setView(Cols.view(this, all.drop(1) + memLines())).setPositiveButton("Cerrar", null).showWide(this) }
             }
         }.show()
     }
@@ -1283,7 +1317,7 @@ class MainActivity : Activity() {
                 (if (it.year.isNotBlank()) " (${it.year})" else "") + " · " + (if (it.tv) "Serie" else "Película")
         }.toMutableList()
         if (onNone != null) names.add("Ninguna: agregar con mi nombre")
-        AlertDialog.Builder(this).setTitle("¿Cuál es?").setItems(names.toTypedArray()) { _, i -> if (i < h.size) onPick(h[i]) else onNone?.invoke() }.setNegativeButton("Salir", null).show()
+        Cols.pick(this, "¿Cuál es?", names.toTypedArray()) { i -> if (i < h.size) onPick(h[i]) else onNone?.invoke() }
     }
 
     private fun installedApps(): List<Pair<String, String>> {
@@ -1312,10 +1346,10 @@ class MainActivity : Activity() {
         val a = Store(this).myApps(); val ls = ArrayList<String>()
         for (i in 0 until a.length()) { val o = a.getJSONObject(i); if (o.optBoolean("v", true)) ls.add(o.optString("l")) }
         val names = (ls + listOf("Navegador web", "Otro")).toTypedArray()
-        AlertDialog.Builder(this).setTitle("¿Dónde la vas a ver?").setItems(names) { _, i ->
+        Cols.pick(this, "¿Dónde la vas a ver?", names) { i ->
             if (names[i] == "Navegador web") pickSiteFor(onPick)
             else onPick(if (names[i] == "Otro") "" else packageFor(names[i]), names[i], "")
-        }.setNegativeButton("Salir", null).show()
+        }
     }
 
     private fun hasApp(k: String, inst: List<String>) = inst.any { k.lowercase() in it }
@@ -1328,19 +1362,19 @@ class MainActivity : Activity() {
         val labels = ArrayList<String>()
         for (i in order) { val o = a.getJSONObject(i); labels.add((if (hasApp(o.optString("k"), inst)) "✔ " else "✘ ") + o.optString("l") + (if (o.optString("k") == "downloader") " (fija)" else "")) }
         labels.add("+ Agregar una app instalada…")
-        AlertDialog.Builder(this).setTitle("Mis apps (✔ instalada, ✘ falta)").setItems(labels.toTypedArray()) { _, w ->
+        Cols.pick(this, "Mis apps (✔ instalada, ✘ falta)", labels.toTypedArray(), "Cerrar") { w ->
             if (w == order.size) addMyApp()
             else {
                 val i = order[w]
                 val o = a.getJSONObject(i)
-                if (o.optString("k") == "downloader") { toast("Downloader es fija: no se puede sacar de la lista"); return@setItems }
+                if (o.optString("k") == "downloader") { toast("Downloader es fija: no se puede sacar de la lista"); return@pick }
                 AlertDialog.Builder(this).setTitle(o.optString("l")).setMessage("¿Sacarla de Mis apps? (No se desinstala nada.)")
                     .setPositiveButton("Sacar") { _, _ ->
                         val n = JSONArray(); for (j in 0 until a.length()) if (j != i) n.put(a.getJSONObject(j))
                         st.setMyApps(n); toast("Saqué " + o.optString("l")); myAppsDialog()
                     }.setNegativeButton("Cancelar", null).show()
             }
-        }.setNegativeButton("Cerrar", null).show()
+        }
     }
 
     private fun addMyApp() {
@@ -1348,10 +1382,10 @@ class MainActivity : Activity() {
         val have = HashSet<String>(); for (i in 0 until a.length()) have.add(a.getJSONObject(i).optString("k").lowercase())
         val cand = installedApps().filter { app -> have.none { k -> k in (app.first + " " + app.second).lowercase() } }.sortedBy { it.second.lowercase() }
         if (cand.isEmpty()) { toast("No hay más apps instaladas para agregar"); return }
-        AlertDialog.Builder(this).setTitle("Agregar a Mis apps").setItems(cand.map { it.second }.toTypedArray()) { _, i ->
+        Cols.pick(this, "Agregar a Mis apps", cand.map { it.second }.toTypedArray(), "Cancelar") { i ->
             a.put(JSONObject().put("l", cand[i].second).put("k", cand[i].first).put("v", true))
             st.setMyApps(a); toast("Agregué " + cand[i].second + ": ya aparece en ¿Dónde la vas a ver?"); myAppsDialog()
-        }.setNegativeButton("Cancelar", null).show()
+        }
     }
 
     // Navegador propio: elegís una de las páginas permitidas (se cargan en Más… → Páginas del navegador web).
@@ -1367,10 +1401,10 @@ class MainActivity : Activity() {
             return
         }
         val opts = (urls.map { WebUtil.show(it) } + "+ Agregar otra página…").toTypedArray()
-        AlertDialog.Builder(this).setTitle("¿En qué página?").setItems(opts) { _, i ->
+        Cols.pick(this, "¿En qué página?", opts, "Cancelar") { i ->
             if (i == urls.size) addSite({ u -> onPick("web:" + WebUtil.host(u), "Web", u) }) { }
             else onPick("web:" + WebUtil.host(urls[i]), "Web", urls[i])
-        }.setNegativeButton("Cancelar", null).show()
+        }
     }
 
     // Botón "Navegador" de la estantería: elegís una página permitida (o una temporal) y navegás sin entrar a una caja.
@@ -1381,9 +1415,9 @@ class MainActivity : Activity() {
         for (i in 0 until a.length()) { urls.add(a.getString(i)); labels.add(WebUtil.show(a.getString(i))) }
         for (k in st.tempSites().keys()) { urls.add(k); labels.add(WebUtil.show(k) + " (temporal)") }
         val opts = (labels + "+ Agregar otra página…").toTypedArray()
-        AlertDialog.Builder(this).setTitle("Navegador: ¿qué página?").setItems(opts) { _, i ->
+        Cols.pick(this, "Navegador: ¿qué página?", opts, "Cancelar") { i ->
             if (i == urls.size) addSiteAsk() else startActivity(Intent(this, WebActivity::class.java).putExtra("site", urls[i]))
-        }.setNegativeButton("Cancelar", null).show()
+        }
     }
 
     // Página nueva: se abre ya, y elegís si queda solo por ahora (7 días) o definitiva.
@@ -1406,11 +1440,11 @@ class MainActivity : Activity() {
         val urls = ArrayList<String>()
         for (i in 0 until a.length()) urls.add(a.getString(i))
         val items = (urls.map { WebUtil.show(it) } + "+ Agregar una página").toTypedArray()
-        AlertDialog.Builder(this).setTitle("Páginas permitidas del navegador").setItems(items) { _, w ->
+        Cols.pick(this, "Páginas permitidas del navegador", items, "Cerrar") { w ->
             if (w == urls.size) addSite { manageSites() }
             else AlertDialog.Builder(this).setTitle(items[w]).setMessage("¿Sacarla de la lista? Las cajas que ya la usan siguen funcionando.")
                 .setPositiveButton("Sacar") { _, _ -> s.removeWebSite(w); manageSites() }.setNegativeButton("Cancelar", null).show()
-        }.setNegativeButton("Cerrar", null).show()
+        }
     }
 
     private fun addSite(onAdded: ((String) -> Unit)? = null, after: () -> Unit) {

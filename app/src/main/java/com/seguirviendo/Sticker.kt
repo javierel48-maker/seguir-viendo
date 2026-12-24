@@ -143,6 +143,7 @@ object Sticker {
 
     // Devuelve un bitmap de (W+2m) x (H+2m) con la etiqueta (levemente inclinada y con sombra) centrada; m = margen.
     fun margin(H: Int) = ceil(0.14f * H).toInt()
+    fun trim() { cache.clear() }   // v53: soltar etiquetas dibujadas si falta memoria (se vuelven a dibujar al necesitarlas)
     // v52: ¿ya está dibujada? (si sí, se usa al instante; si no, se dibuja en segundo plano)
     fun peekYear(year: String, W: Int, H: Int): Bitmap? = cache["$year|$W|$H"]
     fun peekName(name: String, W: Int, H: Int): Bitmap? = cache["N|$name|$W|$H"]

@@ -7,6 +7,7 @@ import java.io.StringWriter
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        try { ExitLog.readOld(this) } catch (t: Throwable) { }   // v53: cierres anteriores, antes de que nada pise la última pantalla
         val old = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {
